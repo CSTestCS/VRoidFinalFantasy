@@ -98,13 +98,17 @@ namespace VRoidFF.Core
         /// Battle pictures are only called "Default_00", "Down_00" (knocked out) and so on, without a class code.
         /// Only meaningful for something already known to be a party member.
         /// </summary>
-        public static bool PlainPose(string name, out Act act)
+        public static bool PlainPose(string name, out Act act, out Dir dir)
         {
-            act = Act.BattleIdle; var m = Plain.Match(name ?? ""); if (!m.Success) return false;
+            act = Act.BattleIdle; dir = Dir.Unknown; var m = Plain.Match(name ?? ""); if (!m.Success) return false;
             var w = m.Groups[1].Value; if (Regex.IsMatch(w, "shadow|weapon|effect|^wp|cursor|^bg|icon", RegexOptions.IgnoreCase)) return false;
+            // The game's own names: "DamageR" and so on face right, for when enemies attack from behind.
+            if (Regex.IsMatch(w, "[a-z]R$")) dir = Dir.Right; else if (Regex.IsMatch(w, "[a-z]L$")) dir = Dir.Left; else if (Regex.IsMatch(w, "[a-z]B$")) dir = Dir.Up;
+            if (w.StartsWith("Dying", StringComparison.OrdinalIgnoreCase)) { act = Act.Weak; return true; } // on one knee; "Down" is knocked out
+            if (w.StartsWith("Skill", StringComparison.OrdinalIgnoreCase)) { act = Act.Magic; return true; }
             if (w.StartsWith("Default", StringComparison.OrdinalIgnoreCase)) return true;
             if (w.StartsWith("Down", StringComparison.OrdinalIgnoreCase)) { act = Act.KO; return true; }
-            if (!FindAct(w, out act)) return false; if (act == Act.Idle) act = Act.BattleIdle; return true;
+            if (!FindAct(w, out act)) { act = Act.BattleIdle; return false; } if (act == Act.Idle) act = Act.BattleIdle; return true;
         }
 
         /// <summary>"text in the sprite name = Class, Action, Direction" lines written by the player.</summary>

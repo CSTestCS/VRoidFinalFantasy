@@ -10,6 +10,15 @@ namespace VRoidFF.Core
         public bool Outline = true, EyesClosed;
         public float HeadScale = 1f, OutlineWidth = 1 / 340f; // outline as a fraction of the frame
         public const float Fill = 0.60f, Foot = 0.16f; // standing height and foot line, as fractions of the frame
+
+        /// <summary>The part of a frame that goes onto a battle panel: feet near the bottom edge, with room for raised arms.</summary>
+        /// <param name="w">Size of the game's own picture on the panel.</param>
+        /// <param name="normal">Height of its standing picture, so that larger pictures don't shrink the avatar.</param>
+        public static (int x, int y, int w, int h) PanelCut(int size, int w, int h, float normal, float scale)
+        {
+            float perPixel = size * Fill * 1.2f / (Math.Max(1, normal) * Math.Max(0.1f, scale)); int cw = Math.Max(8, (int)MathF.Round(w * perPixel)), ch = Math.Max(8, (int)MathF.Round(h * perPixel));
+            return ((size - cw) / 2, (int)(size * Foot - ch * 0.04f), cw, ch);
+        }
     }
 
     /// <summary>Small software renderer: skins, toon-shades and draws an avatar into an RGBA frame (bottom row first).</summary>

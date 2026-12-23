@@ -12,6 +12,7 @@ Pixel look = No
 Outline = Yes
 
 # Size compared with the original characters. 1 is the same height, 1.5 is half as big again.
+# Above 1 in battle, raised hands may be cut off, because the game's battle panels have a fixed size.
 Map size = 1
 Battle size = 1
 

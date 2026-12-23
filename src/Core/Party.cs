@@ -6,9 +6,6 @@ namespace VRoidFF.Core
     /// <summary>Works out the class of each battle position, because battle pictures don't say.</summary>
     public static class Party
     {
-        /// <summary>Which of the starting heights a character is nearest to. They step forward in battle, not up or down.</summary>
-        public static int Slot(IList<float> homes, float y) { int b = 0; for (int i = 1; i < homes.Count; i++) if (System.Math.Abs(homes[i] - y) < System.Math.Abs(homes[b] - y)) b = i; return b; }
-
         /// <param name="data">Classes in party order from the game's own data; may be null or nonsense.</param>
         /// <param name="map">Classes of the party objects on the map, in object order.</param>
         /// <param name="leader">Class walking on the map, 0 if unknown.</param>

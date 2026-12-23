@@ -25,12 +25,18 @@ static class Program
         Check(Naming.Parse("mo_ff1_p003_c00_down_1", out s) && s.Dir == Dir.Down && !s.ActKnown, "map down is a direction");
         Check(Naming.Parse("BC_FF1_P005_C00_00", out s) && s.Act == Act.BattleIdle && !s.ActKnown, "unknown battle pose");
         Check(!Naming.Parse("mo_ff1_v001_c00", out _) && !Naming.Parse("mo_ff1_n001_c00", out _) && !Naming.Parse("mo_ff1_p013_c00", out _), "ships and townsfolk are left alone");
-        void Pl(string n, bool ok, Act e) { bool f = Naming.PlainPose(n, out var r); Check(f == ok && (!ok || r == e), "plain pose " + n); }
+        void Pl(string n, bool ok, Act e) { bool f = Naming.PlainPose(n, out var r, out _); Check(f == ok && (!ok || r == e), "plain pose " + n); }
+        // The names in the game's own list of battle poses.
+        Pl("Default_01", true, Act.BattleIdle); Pl("Damage_00", true, Act.Hurt); Pl("DamageR_00", true, Act.Hurt); Pl("Dying_00", true, Act.Weak); Pl("LeftAttack_01", true, Act.Attack); Pl("RightAttack_00", true, Act.Attack); Pl("Ready_00", true, Act.BattleIdle);
+        Pl("SkillReady_01", true, Act.Magic); Pl("SkillActivate_00", true, Act.Magic); Pl("Win_00", true, Act.Victory); Pl("WalkL_02", true, Act.Walk); Pl("Down_00", true, Act.KO);
+        Naming.PlainPose("DamageR_00", out _, out var pd); Check(pd == Dir.Right, "R poses face right"); Naming.PlainPose("RightAttack_00", out _, out pd); Check(pd == Dir.Unknown, "RightAttack is a hand, not a direction");
+        var (cx, cy, cw, ch) = View.PanelCut(400, 32, 32, 32, 1); Check(cx + cw / 2 == 200 && cw == ch && cy < 400 * View.Foot && cy + ch > 400 * (View.Foot + View.Fill), "battle panel holds the whole avatar");
+        var wide = View.PanelCut(400, 48, 32, 32, 1); Check(wide.h == ch && wide.w == ch * 3 / 2, "a wider picture shows more, not a smaller avatar");
         Pl("Default_00", true, Act.BattleIdle); Pl("Down_00", true, Act.KO); Pl("Attack_01(Clone)", true, Act.Attack); Pl("Damage_00", true, Act.Hurt); Pl("Win_01", true, Act.Victory); Pl("shadow_mo", false, 0); Pl("Battle_Common_DamageNumber_1", false, 0); Pl("BG_FF1_01", false, 0); Pl("Weapon_Attack_00", false, 0);
         void Mo(string n, Dir d) { var i = new SpriteInfo { Job = 1 }; Naming.ReadPose(n, ref i); Check(i.Dir == d, "map picture " + n + " faces " + i.Dir); }
         Mo("Default_00(Clone)", Dir.Down); Mo("WalkL_01(Clone)", Dir.Left); Mo("WalkB_00(Clone)", Dir.Up);
         Check(Party.Order(new[] { 5, 2, 1, 6 }, new[] { 6, 1, 2, 5 }, 5).SequenceEqual(new[] { 5, 2, 1, 6 }) && Party.Order(new[] { 101, 0 }, new[] { 6, 1, 2, 5 }, 5).SequenceEqual(new[] { 5, 2, 1, 6 })
-            && Party.Order(new[] { 1, 1, 1, 1 }, new[] { 5, 2, 1, 6 }, 5).SequenceEqual(new[] { 5, 2, 1, 6 }) && Party.Order(null, new int[0], 0).Count == 0 && Party.Order(new[] { 1, 2, 5, 6 }, new[] { 6, 1, 2, 5 }, 5)[0] == 5 && Party.Slot(new[] { 3f, 2f, 1f }, 1.9f) == 1, "party order");
+            && Party.Order(new[] { 1, 1, 1, 1 }, new[] { 5, 2, 1, 6 }, 5).SequenceEqual(new[] { 5, 2, 1, 6 }) && Party.Order(null, new int[0], 0).Count == 0 && Party.Order(new[] { 1, 2, 5, 6 }, new[] { 6, 1, 2, 5 }, 5)[0] == 5, "party order");
         Tracker();
         Console.WriteLine(fails == 0 ? "Logic tests passed" : fails + " logic tests failed");
         if (a.Length == 2)

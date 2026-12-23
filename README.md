@@ -26,8 +26,9 @@ The game draws battles into a 384 x 216 picture and stretches it, so Fidelity en
 Avatar loading (VRM 0.x and 1.0), Mixamo retargeting, drawing and pose selection are tested outside the game.
 A player has confirmed that 1.0 works in the game.
 Players' logs confirm map avatars, facing and picture enlarging.
-**Not yet confirmed in the game:** battle avatars, which 1.3 finds in a new way. `Log/battle.txt` and `Log/game classes.txt` record what the battle is made of. Class codes (`bc_ff1_p001`-`p012` in battle,
-`mo_ff1_p001`-`p012` on maps) come from published mods; the order of the classes and the names of battle poses are assumptions.
+Battle fighters are flat meshes (`BattlePlayer/CharaObject/Mesh`) whose texture the game changes for every pose. Since 1.4 the avatar's
+picture is put on that mesh, and each fighter's `BattlePlayerEntity.JobId` gives its class. **Not yet confirmed in the game:** how 1.4 looks in battle.
+`Log/battle.txt` records what is drawn for the party. The order of the classes is an assumption.
 `Log/sprites seen.txt` shows what the game really uses and `Sprite names.txt` can correct it without a new build.
 
 Known limits: avatars are drawn as animated 2D pictures; hair and clothes don't swing; the game's weapon pictures stay where
