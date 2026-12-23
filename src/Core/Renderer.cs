@@ -8,7 +8,7 @@ namespace VRoidFF.Core
         public int Size = 256;          // output frame is Size x Size
         public float Yaw, Pitch;        // radians; yaw 0 faces the viewer, negative turns to screen-left
         public bool Outline = true, EyesClosed;
-        public float HeadScale = 1f;
+        public float HeadScale = 1f, OutlineWidth = 1 / 340f; // outline as a fraction of the frame
         public const float Fill = 0.60f, Foot = 0.16f; // standing height and foot line, as fractions of the frame
     }
 
@@ -119,12 +119,15 @@ namespace VRoidFF.Core
         {
             if (v.Outline)
             {
-                var ink = new Vector4(0.10f, 0.07f, 0.12f, 1); int r = Math.Max(1, (int)MathF.Round(N / 340f)); var src = (Vector4[])col.Clone();
+                // Stamp a disc of ink around every edge pixel of the silhouette. Cost follows the outline, not the frame.
+                var ink = new Vector4(0.10f, 0.07f, 0.12f, 1); int r = Math.Max(1, (int)MathF.Round(N * v.OutlineWidth)); var solid = new bool[N * N];
+                for (int i = 0; i < solid.Length; i++) solid[i] = col[i].W > 0.5f;
+                var inked = new bool[N * N];
                 for (int y = r; y < N - r; y++) for (int x = r; x < N - r; x++)
                 {
-                    int o = y * N + x; var c = src[o]; if (c.W > 0.5f) continue; bool edge = false;
-                    for (int j = -r; j <= r && !edge; j++) for (int i = -r; i <= r; i++) if (i * i + j * j <= r * r + 1 && src[o + j * N + i].W > 0.5f) { edge = true; break; }
-                    if (edge) col[o] = c + ink * (1 - c.W);
+                    int o = y * N + x; if (!solid[o] || (solid[o - 1] && solid[o + 1] && solid[o - N] && solid[o + N])) continue;
+                    for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++)
+                    { int q = o + j * N + i; if (i * i + j * j <= r * r + 1 && !solid[q] && !inked[q]) { inked[q] = true; col[q] += ink * (1 - col[q].W); } }
                 }
             }
             int S = N / ss; var res = new byte[S * S * 4];

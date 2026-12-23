@@ -12,7 +12,7 @@ namespace VRoidFF.Core
     {
         public int[] W, H; public byte[][] Mip; // RGBA
 
-        public static Tex Decode(byte[] data)
+        public static Tex Decode(byte[] data, int limit)
         {
             var img = StbImageSharp.ImageResult.FromMemory(data, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
             var ws = new List<int> { img.Width }; var hs = new List<int> { img.Height };
@@ -31,8 +31,8 @@ namespace VRoidFF.Core
                 }
                 ws.Add(nw); hs.Add(nh); ms.Add(d);
             }
-            // A sprite is only a few hundred pixels tall: levels above 512 are practically never sampled.
-            int skip = 0; while (skip < ms.Count - 1 && Math.Max(ws[skip], hs[skip]) > 512) skip++;
+            // Levels far finer than the drawn frame are practically never sampled: don't keep them.
+            int skip = 0; while (skip < ms.Count - 1 && Math.Max(ws[skip], hs[skip]) > limit) skip++;
             return new Tex { W = ws.Skip(skip).ToArray(), H = hs.Skip(skip).ToArray(), Mip = ms.Skip(skip).ToArray() };
         }
     }
@@ -70,9 +70,10 @@ namespace VRoidFF.Core
 
         JsonElement root; byte[][] buffers;
 
-        public static VrmModel Load(string path) => Load(File.ReadAllBytes(path));
+        int texLimit;
+        public static VrmModel Load(string path, int textureLimit = 512) => Load(File.ReadAllBytes(path), textureLimit);
 
-        public static VrmModel Load(byte[] d)
+        public static VrmModel Load(byte[] d, int textureLimit)
         {
             if (d.Length < 20 || BitConverter.ToUInt32(d, 0) != 0x46546C67)
                 throw new InvalidDataException("This is not a VRM file. Export your avatar from VRoid Studio with 'Export as VRM'.");
@@ -87,7 +88,7 @@ namespace VRoidFF.Core
             }
             if (json == null) throw new InvalidDataException("The VRM file is incomplete or damaged.");
             using var doc = JsonDocument.Parse(json);
-            var m = new VrmModel { root = doc.RootElement, buffers = new[] { bin } };
+            var m = new VrmModel { root = doc.RootElement, buffers = new[] { bin }, texLimit = textureLimit };
             m.Build();
             m.buffers = null; m.root = default;
             return m;
@@ -204,7 +205,7 @@ namespace VRoidFF.Core
                 if (bv >= 0)
                 {
                     var v = views[bv]; int o = I(v, "byteOffset", 0), l = I(v, "byteLength", 0);
-                    try { t = Tex.Decode(buffers[I(v, "buffer", 0)].AsSpan(o, l).ToArray()); } catch { t = null; }
+                    try { t = Tex.Decode(buffers[I(v, "buffer", 0)].AsSpan(o, l).ToArray(), texLimit); } catch { t = null; }
                 }
                 return cache[ii] = t;
             }

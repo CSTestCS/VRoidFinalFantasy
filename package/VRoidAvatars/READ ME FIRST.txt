@@ -24,6 +24,13 @@ promoted from, unless you give them their own.
 Two party members of the same class share one avatar.
 
 
+PICTURE DETAIL
+Press F7 in the game for more detail and F6 for less, from 0% (blocky) to 100%
+(clear HD). The avatars are redrawn in a few seconds and your choice is saved.
+To see faces better, also raise "Battle size", "Map size" or "Head size" in
+"Settings.txt".
+
+
 ADD MIXAMO ANIMATIONS (optional - simple ones are built in)
 1. On mixamo.com pick an animation and press Download.
    Format: FBX Binary (.fbx). Skin: either choice works.

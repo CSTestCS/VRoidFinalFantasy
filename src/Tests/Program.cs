@@ -36,7 +36,7 @@ static class Program
                 var v = Library.Load(a[0], job, st, Console.WriteLine); if (v == null) { Console.WriteLine("no avatar"); continue; }
                 var strips = new[] { v.Get(Act.Idle, false, Dir.Down), v.Get(Act.Walk, false, Dir.Left), v.Get(Act.BattleIdle, true, Dir.Left), v.Get(Act.Attack, true, Dir.Left), v.Get(Act.Victory, true, Dir.Left), v.Get(Act.KO, true, Dir.Left) };
                 while (strips.Any(x => !x.Ready)) System.Threading.Thread.Sleep(5);
-                Console.WriteLine($"  {strips.Sum(x => x.Frames.Length)} frames, {strips.Sum(x => x.Frames.Sum(f => (long)f.Rgba.Length)) / 1048576.0:0.0} MB, {w.ElapsedMilliseconds} ms so far");
+                Console.WriteLine($"  {strips.Sum(x => x.Frames.Length)} frames, {strips.Sum(x => x.Frames.Sum(f => (long)f.StoredBytes)) / 1048576.0:0.0} MB, {w.ElapsedMilliseconds} ms so far");
                 foreach (var x in strips) { var f = x.Frames[x.FrameAt(x.Length * 0.6f)]; all.Add(f.Cut(0, 0, st.FrameSize, st.FrameSize)); }
             }
             Sheet(Path.Combine(a[1], "library.png"), all, 6, st.FrameSize); return fails;
@@ -73,6 +73,10 @@ static class Program
         B(Act.Defend, 120); Check(b.Act == Act.Defend && b.Time > 1.5f, "defend is held");
         var f = Path.GetTempFileName(); File.WriteAllText(f, "# note\nhero_12 = Red Mage, Attack\nabc = Thief, Map, Walk, Left\n"); var o = Naming.ReadOverrides(f); File.Delete(f);
         Check(o.Count == 2 && o[0].info.Job == 4 && o[0].info.Battle && o[0].info.Act == Act.Attack && o[1].info.Job == 2 && !o[1].info.Battle && o[1].info.Dir == Dir.Left, "sprite name overrides");
+        f = Path.GetTempFileName(); File.WriteAllText(f, "Outline = No\nFidelity = 25%\nMap size = 1,5\n"); var st = Settings.Load(f);
+        Check(!st.Outline && st.Fidelity == 0.25f && st.FieldSize == 1.5f, "settings"); Settings.SaveFidelity(f, 0); st = Settings.Load(f); File.Delete(f);
+        Check(st.Fidelity == 0 && !st.Hd && st.FrameSize == 256 && !st.Outline && st.TextureLimit == 512, "0% is the original behaviour, other settings kept"); Check(new Settings().FrameSize == 768, "100% frame size");
+        var mp = Frame.WithMips(new byte[5 * 3 * 4], 5, 3); Check(mp.Length == (15 + 2 + 1) * 4, "mip chain length");
         var px = new byte[8 * 8 * 4]; px[(3 * 8 + 4) * 4 + 3] = 9; var fr = Frame.Trim(px, 8); Check(fr.X == 3 && fr.Y == 2 && fr.W == 3 && fr.H == 3 && fr.Cut(0, 0, 8, 8).SequenceEqual(px), "trim and cut");
     }
 

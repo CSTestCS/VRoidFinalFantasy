@@ -1,8 +1,9 @@
 # VRoid Final Fantasy settings
 # Change a value, save this file, then press F8 in the game.
 
-# Picture quality: Low, Medium or High. High uses more memory.
-Quality = Medium
+# How detailed the avatars look, from 0% (blocky, like the first version of this mod) to 100% (clear HD).
+# In the game, press F6 for less and F7 for more. Lower it if the game stutters.
+Fidelity = 100%
 
 # Yes draws the avatars as chunky pixel art to match the rest of the game.
 Pixel look = No
@@ -22,3 +23,7 @@ Frames per second = 15
 
 # Longest time in seconds for an attack, spell, item or hit. Longer Mixamo clips are sped up to fit.
 Action length = 0.9
+
+# The game draws battles as a very small picture and stretches it, which hides all detail.
+# Yes lets Fidelity enlarge that picture. Choose No if the game's picture looks wrong.
+Sharpen game picture = Yes

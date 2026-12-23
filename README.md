@@ -4,7 +4,7 @@ Play the Steam version of **FINAL FANTASY** (the Pixel Remaster of the first gam
 
 ![The sample avatar drawn by the mod: standing, walking, battle stance, attacking, victory and KO](docs/preview.png)
 
-**[Download the mod](dist/VRoidFinalFantasy.zip)**
+**[Download the mod](dist/VRoidFinalFantasy.zip)** - already have it? Use the [small update](dist/VRoidFinalFantasy-Update.zip), which keeps your avatars and settings.
 
 1. In Steam, right-click FINAL FANTASY > Manage > Browse local files.
 2. Drag everything inside the zip into that folder, next to `FINAL FANTASY.exe`.
@@ -13,10 +13,19 @@ Play the Steam version of **FINAL FANTASY** (the Pixel Remaster of the first gam
 Put each `.vrm` avatar in its class folder inside `VRoidAvatars`, and Mixamo `.fbx` files in `VRoidAvatars/Animations`.
 `VRoidAvatars/READ ME FIRST.txt` has the details, settings and uninstall steps.
 
+## Picture detail
+
+Press F7 for more and F6 for less, from 0% (blocky) to 100% (clear HD, the default).
+
+![A simulation of 0% on the left and 100% on the right](docs/fidelity.png)
+
+The game draws battles into a 384 x 216 picture and stretches it, so Fidelity enlarges that picture as well as the avatars.
+
 ## Status
 
 Avatar loading (VRM 0.x and 1.0), Mixamo retargeting, drawing and pose selection are tested outside the game.
-**Swapping the pictures inside the running game has not been tested yet.** Class codes (`bc_ff1_p001`-`p012` in battle,
+A player has confirmed that 1.0 works in the game.
+**The picture enlarging added in 1.1 has not been tested in the game yet**; `Log/mod log.txt` says what it did. Class codes (`bc_ff1_p001`-`p012` in battle,
 `mo_ff1_p001`-`p012` on maps) come from published mods; the order of the classes and the names of battle poses are assumptions.
 `Log/sprites seen.txt` shows what the game really uses and `Sprite names.txt` can correct it without a new build.
 

@@ -16,7 +16,7 @@ using Avatar = VRoidFF.Core.Avatar;
 
 namespace VRoidFF
 {
-    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.0.0")]
+    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.1.0")]
     public sealed class Plugin : BasePlugin
     {
         public static string Folder; static StreamWriter file; static readonly object Gate = new();
@@ -26,7 +26,8 @@ namespace VRoidFF
             Folder = Path.Combine(Paths.GameRootPath, "VRoidAvatars");
             Library.CreateFolders(Folder); Directory.CreateDirectory(Path.Combine(Folder, "Log"));
             try { file = new StreamWriter(Path.Combine(Folder, "Log", "mod log.txt"), false) { AutoFlush = true }; } catch { /* still logs to BepInEx */ }
-            Source = Log; Say("VRoid Final Fantasy 1.0.0, Unity " + Application.unityVersion);
+            Source = Log; Say("VRoid Final Fantasy 1.1.0, Unity " + Application.unityVersion);
+            Il2CppInterop.Runtime.Injection.ClassInjector.RegisterTypeInIl2Cpp<Toast>();
             AddComponent<Runner>();
         }
 
@@ -41,7 +42,7 @@ namespace VRoidFF
     {
         public Runner(IntPtr p) : base(p) { }
 
-        Swapper swapper; float nextScan; bool keyDown;
+        Swapper swapper; Toast toast; float nextScan, applyAt = -1; readonly bool[] down = new bool[3]; int percent;
 
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -49,7 +50,7 @@ namespace VRoidFF
 
         void Start()
         {
-            try { swapper = new Swapper(); } catch (Exception e) { Plugin.Problem("start", e); }
+            try { swapper = new Swapper(); toast = gameObject.AddComponent(Il2CppType.Of<Toast>()).TryCast<Toast>(); toast.enabled = false; } catch (Exception e) { Plugin.Problem("start", e); }
             try { Hook(); } catch (Exception e) { Plugin.Problem("onBeforeRender hook", e); }
         }
 
@@ -62,7 +63,7 @@ namespace VRoidFF
             if (swapper == null) return;
             try
             {
-                if (ReloadPressed()) { Plugin.Say("F8: reloading avatars"); swapper.Reload(); }
+                Keys(); if (Pressed(2, 0x77)) { Plugin.Say("F8: reloading avatars"); swapper.Reload(); }
                 if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + 0.1f; swapper.Scan(); }
                 swapper.Advance(Time.deltaTime);
             }
@@ -71,14 +72,48 @@ namespace VRoidFF
 
         [HideFromIl2Cpp] void BeforeRender() { try { swapper?.Show(); } catch (Exception e) { Plugin.Problem("render", e); } }
 
-        [HideFromIl2Cpp] bool ReloadPressed()
+        // F6 lowers and F7 raises the fidelity. The avatars are redrawn once the player stops pressing.
+        [HideFromIl2Cpp] void Keys()
+        {
+            int step = Pressed(0, 0x75) ? -10 : Pressed(1, 0x76) ? 10 : 0; var path = Path.Combine(Plugin.Folder, "Settings.txt");
+            if (step != 0)
+            {
+                if (applyAt < 0) percent = (int)Math.Round(swapper.Fidelity * 100);
+                percent = Math.Clamp(percent + step, 0, 100); applyAt = Time.unscaledTime + 0.7f; if (toast != null) toast.Say("Avatar fidelity: " + percent + "%");
+            }
+            else if (applyAt >= 0 && Time.unscaledTime > applyAt)
+            {
+                applyAt = -1; if (percent == (int)Math.Round(swapper.Fidelity * 100)) return;
+                Settings.SaveFidelity(path, percent); Plugin.Say("Fidelity set to " + percent + "%"); swapper.Reload();
+            }
+        }
+
+        [HideFromIl2Cpp] bool Pressed(int slot, int key)
         {
             try
             {
-                bool d = (GetAsyncKeyState(0x77) & 0x8000) != 0, hit = d && !keyDown; keyDown = d; if (!hit) return false;
+                bool d = (GetAsyncKeyState(key) & 0x8000) != 0, hit = d && !down[slot]; down[slot] = d; if (!hit) return false;
                 GetWindowThreadProcessId(GetForegroundWindow(), out var pid); return pid == (uint)Environment.ProcessId;
             }
             catch { return false; }
+        }
+    }
+
+    /// <summary>A short message in the corner of the screen.</summary>
+    public sealed class Toast : MonoBehaviour
+    {
+        public Toast(IntPtr p) : base(p) { }
+        string text = ""; float until; bool broken;
+        [HideFromIl2Cpp] public void Say(string s) { text = s; until = Time.unscaledTime + 2.5f; enabled = !broken; }
+        void OnGUI()
+        {
+            if (Time.unscaledTime > until) { enabled = false; return; }
+            try { Draw(); } catch (Exception e) { broken = true; enabled = false; Plugin.Problem("on-screen message", e); }
+        }
+        [HideFromIl2Cpp] void Draw()
+        {
+            int h = Math.Max(18, Screen.height / 30); var st = new GUIStyle(GUI.skin.label) { fontSize = h };
+            var r = new Rect(h, h, Screen.width, h * 2); GUI.color = Color.black; GUI.Label(new Rect(r.x + 2, r.y + 2, r.width, r.height), text, st); GUI.color = Color.white; GUI.Label(r, text, st);
         }
     }
 
@@ -94,9 +129,77 @@ namespace VRoidFF
         public Sprite Current { get => Sr != null ? Sr.sprite : Img.sprite; }
     }
 
+    /// <summary>
+    /// The game draws battles into a tiny picture (384 x 216) and stretches it over the screen, which turns any detail into
+    /// blocks. This enlarges that picture. The game's own art is unaffected, it is simply drawn with more, equal pixels.
+    /// </summary>
+    sealed class SharpView
+    {
+        sealed class Target { public RenderTexture Rt; public Camera Cam; public int W, H, NewW, NewH, Fails; public float Ortho, CheckUntil; public bool Off; }
+        readonly Dictionary<IntPtr, Target> targets = new(); readonly HashSet<string> told = new(); float nextSearch;
+        static void Once(HashSet<string> told, string s) { if (told.Count < 60 && told.Add(s)) Plugin.Say(s); }
+
+        public void Update(IEnumerable<Actor> actors, float fidelity)
+        {
+            var gone = targets.Where(t => t.Value.Rt == null).Select(t => t.Key).ToList(); foreach (var g in gone) targets.Remove(g);
+            int layers = 0; Actor any = null; foreach (var a in actors) if (a.Sr != null) { layers |= 1 << a.Sr.gameObject.layer; any = a; }
+            foreach (var t in targets.Values) Check(t);
+            if (any == null) return;
+            var cams = Camera.allCameras;
+            for (int i = 0; i < cams.Length; i++)
+            {
+                var c = cams[i]; if (c == null || (c.cullingMask & layers) == 0) continue; var rt = c.targetTexture;
+                Once(told, $"Camera '{c.name}' ({(any.Info.Battle ? "battle" : "map")}) draws to {(rt == null ? "the screen" : $"'{rt.name}', originally or now {rt.width} x {rt.height}")}; screen {Screen.width} x {Screen.height}");
+                if (rt != null) Enlarge(rt, c, fidelity);
+            }
+            // The game may attach its small picture only while drawing. Then look for it among all pictures instead.
+            if (targets.Count > 0 || !any.Info.Battle || Time.unscaledTime < nextSearch) return; nextSearch = Time.unscaledTime + 1;
+            foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<RenderTexture>()))
+            {
+                var rt = o.TryCast<RenderTexture>(); if (rt == null || !rt.IsCreated()) continue; var n = rt.name ?? "";
+                Once(told, $"Picture '{n}' {rt.width} x {rt.height}"); if (rt.height <= 540 && !n.StartsWith("TempBuffer")) Enlarge(rt, null, fidelity);
+            }
+        }
+
+        void Enlarge(RenderTexture rt, Camera c, float fidelity)
+        {
+            if (!targets.TryGetValue(rt.Pointer, out var t))
+            {
+                // Only full-view pictures smaller than the screen; portraits and effects keep their size.
+                float shape = (float)rt.width / rt.height / ((float)Screen.width / Screen.height);
+                if (rt.height >= Screen.height || rt.height < 120 || shape < 0.7f || shape > 1.4f) return;
+                targets[rt.Pointer] = t = new Target { Rt = rt, Cam = c, W = rt.width, H = rt.height };
+            }
+            if (t.Off || (rt.width == t.NewW && rt.height == t.NewH)) return;
+            if (t.NewW != 0 && ++t.Fails > 3) { t.Off = true; Plugin.Say($"The game keeps resetting '{rt.name}', leaving it alone."); return; }
+            // Whole multiples keep the game's pixels even; 100% matches the screen exactly.
+            float full = (float)Screen.height / t.H, k = fidelity >= 0.995f ? full : Math.Max(1, MathF.Round(1 + (full - 1) * fidelity));
+            t.NewW = Math.Min(8192, (int)MathF.Round(t.W * k)); t.NewH = Math.Min(8192, (int)MathF.Round(t.H * k)); if (t.NewH == rt.height) return;
+            t.Ortho = c != null ? c.orthographicSize : 0; t.CheckUntil = Time.unscaledTime + 2; t.Cam = c;
+            if (Resize(rt, t.NewW, t.NewH)) Plugin.Say($"Game picture '{rt.name}' enlarged from {t.W} x {t.H} to {t.NewW} x {t.NewH}");
+            else { t.Off = true; Resize(rt, t.W, t.H); Plugin.Say($"Could not enlarge '{rt.name}', put it back."); }
+        }
+
+        // Some cameras choose their zoom from the picture size. If the view jumps by that amount, undo the change.
+        void Check(Target t)
+        {
+            if (t.Off || t.Cam == null || t.NewH == 0 || Time.unscaledTime > t.CheckUntil || t.Ortho <= 0) return;
+            float zoom = t.Cam.orthographicSize / t.Ortho, k = (float)t.NewH / t.H; if (k < 1.3f || Math.Abs(zoom / k - 1) > 0.15f) return;
+            t.Off = true; Resize(t.Rt, t.W, t.H); Plugin.Say($"Enlarging '{t.Rt.name}' changed the game's zoom, put it back.");
+        }
+
+        static bool Resize(RenderTexture rt, int w, int h) { rt.Release(); rt.width = w; rt.height = h; return rt.Create(); }
+
+        public void Undo()
+        {
+            foreach (var t in targets.Values) if (t.Rt != null && !t.Off && t.NewH != 0 && t.Rt.height == t.NewH && t.NewH != t.H) Resize(t.Rt, t.W, t.H);
+            targets.Clear();
+        }
+    }
+
     sealed class Swapper
     {
-        sealed class Uploaded { public readonly List<(float a, float b, float c, Sprite s)> Sprites = new(); public readonly List<Texture2D> Textures = new(); }
+        sealed class Uploaded { public readonly List<(float a, float b, float c, Sprite s)> Sprites = new(); public readonly List<Texture2D> Textures = new(); public long Bytes; public float Used; }
 
         Settings set; List<(string text, SpriteInfo info)> overrides;
         readonly Dictionary<int, Task<Avatar>> avatars = new(); readonly HashSet<(int, bool)> warmed = new();
@@ -104,21 +207,39 @@ namespace VRoidFF
         readonly Dictionary<IntPtr, IntPtr> ignored = new(); readonly List<Uploaded> uploads = new();
         readonly HashSet<string> seen = new(); float nextClear; bool animatorWorks = true;
 
+        readonly SharpView view = new(); long uploadedBytes;
+        public float Fidelity => set.Fidelity;
+
         public Swapper() { Read(); }
 
         void Read()
         {
-            set = Settings.Load(Path.Combine(Plugin.Folder, "Settings.txt"));
+            set = Settings.Load(Path.Combine(Plugin.Folder, "Settings.txt")); Plugin.Say($"Fidelity {set.Fidelity * 100:0}%, frames of {set.FrameSize} pixels");
             overrides = Naming.ReadOverrides(Path.Combine(Plugin.Folder, "Sprite names.txt"));
             for (int j = 0; j <= 12; j++) { var (f, src) = Library.Resolve(Plugin.Folder, j); if (f != null && src == j) Plugin.Say($"Found {Path.GetFileName(f)} in {Naming.Folder(j)}"); }
         }
 
         public void Reload()
         {
+            Avatar.StopDrawing(); view.Undo();
             foreach (var a in actors.Values) if (a.Alive) Restore(a);
             actors.Clear(); ignored.Clear(); avatars.Clear(); warmed.Clear(); mine.Clear();
-            foreach (var u in uploads) { foreach (var s in u.Sprites) if (s.s != null) Object.Destroy(s.s); foreach (var t in u.Textures) if (t != null) Object.Destroy(t); }
+            foreach (var u in uploads) Free(u);
             uploads.Clear(); Read();
+        }
+
+        void Free(Uploaded u)
+        {
+            foreach (var s in u.Sprites) if (s.s != null) { mine.Remove(s.s.Pointer); Object.Destroy(s.s); }
+            foreach (var t in u.Textures) if (t != null) Object.Destroy(t);
+            u.Sprites.Clear(); u.Textures.Clear(); uploadedBytes -= u.Bytes; u.Bytes = 0;
+        }
+
+        /// <summary>HD frames add up: beyond 600 MB, drop the ones that haven't been shown for a while.</summary>
+        void SaveMemory()
+        {
+            if (uploadedBytes < 600L << 20) return;
+            foreach (var u in uploads) if (u.Bytes > 0 && Time.unscaledTime - u.Used > 10) Free(u);
         }
 
         static void Restore(Actor a) { if (a.Mine == null) return; if (a.Sr != null) { if (a.Original != null) a.Sr.sprite = a.Original; } else a.Img.overrideSprite = null; }
@@ -127,7 +248,8 @@ namespace VRoidFF
 
         public void Scan()
         {
-            if (Time.unscaledTime > nextClear) { nextClear = Time.unscaledTime + 5; ignored.Clear(); try { ReportOtherRenderers(); } catch (Exception e) { Plugin.Problem("renderer report", e); } }
+            if (set.Hd && set.SharpenGame) try { view.Update(actors.Values, set.Fidelity); } catch (Exception e) { Plugin.Problem("sharper game picture", e); }
+            if (Time.unscaledTime > nextClear) { nextClear = Time.unscaledTime + 5; ignored.Clear(); SaveMemory(); try { ReportOtherRenderers(); } catch (Exception e) { Plugin.Problem("renderer report", e); } }
             foreach (var o in Object.FindObjectsOfType(Il2CppType.Of<SpriteRenderer>()))
             {
                 var r = o.TryCast<SpriteRenderer>(); if (r == null || actors.ContainsKey(r.Pointer)) continue;
@@ -253,11 +375,12 @@ namespace VRoidFF
 
         void Choose(Actor a, Avatar av)
         {
-            var s = av.Get(a.Pose.Act, a.Info.Battle, a.Pose.Dir); int k = s.FrameAt(a.Pose.Time);
+            var s = av.Need(a.Pose.Act, a.Info.Battle, a.Pose.Dir); int k = s.FrameAt(a.Pose.Time);
+            for (int j = k; s.Frames[k] == null && j >= 0; j--) if (s.Frames[j] != null) k = j; // still being drawn: use the latest finished one
             if (s.Frames[k] == null)
             {
                 if (a.Mine != null) return; // keep the last picture until this one is drawn
-                s = av.Get(a.Info.Battle ? Act.BattleIdle : Act.Idle, a.Info.Battle, a.Info.Battle ? Dir.Left : Dir.Down); k = 0; if (s.Frames[0] == null) return;
+                s = av.Need(a.Info.Battle ? Act.BattleIdle : Act.Idle, a.Info.Battle, a.Info.Battle ? Dir.Left : Dir.Down); k = 0; if (s.Frames[0] == null) return;
             }
             var sp = GetSprite(a, s, k); if (sp != null) { a.Mine = sp; a.MinePtr = sp.Pointer; }
         }
@@ -276,7 +399,7 @@ namespace VRoidFF
 
         Sprite GetSprite(Actor a, Strip strip, int k)
         {
-            var up = strip.Uploaded[k] as Uploaded; if (up == null) { strip.Uploaded[k] = up = new Uploaded(); uploads.Add(up); }
+            var up = strip.Uploaded[k] as Uploaded; if (up == null) { strip.Uploaded[k] = up = new Uploaded(); uploads.Add(up); } up.Used = Time.unscaledTime;
             bool ui = a.Img != null; float h = a.RefH * (a.Info.Battle ? set.BattleSize : set.FieldSize); if (h <= 0) return null;
             var key = ui ? (-1f, a.Aspect, 0f) : (h, a.RefX, a.RefY);
             foreach (var s in up.Sprites) if (s.a == key.Item1 && s.b == key.Item2 && s.c == key.Item3 && s.s != null) return s.s;
@@ -293,7 +416,7 @@ namespace VRoidFF
                 float ppu = View.Fill * S / h; tex = up.Textures.Count > 0 && up.Textures[0] != null ? up.Textures[0] : Upload(f.Rgba, f.W, f.H);
                 var pivot = new Vector2((S * 0.5f - a.RefX * ppu - f.X) / f.W, (S * View.Foot - a.RefY * ppu - f.Y) / f.H); sp = Make(tex, f.W, f.H, pivot, ppu);
             }
-            if (!up.Textures.Contains(tex)) up.Textures.Add(tex);
+            if (!up.Textures.Contains(tex)) { up.Textures.Add(tex); long n = tex.width * tex.height * 4L; if (set.Hd) n = n * 4 / 3; up.Bytes += n; uploadedBytes += n; }
             up.Sprites.Add((key.Item1, key.Item2, key.Item3, sp)); mine.Add(sp.Pointer); return sp;
         }
 
@@ -304,10 +427,11 @@ namespace VRoidFF
 
         Texture2D Upload(byte[] px, int w, int h)
         {
-            var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = set.PixelLook ? FilterMode.Point : FilterMode.Bilinear, name = "VRoidAvatar" };
-            if (rawUpload) try { Raw(t, px); } catch (Exception e) { rawUpload = false; Plugin.Problem("fast texture upload, using the slower one", e); }
+            bool mips = set.Hd; // smaller copies keep HD frames smooth where the game shows them small
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, mips) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = set.PixelLook ? FilterMode.Point : mips ? FilterMode.Trilinear : FilterMode.Bilinear, name = "VRoidAvatar" };
+            if (rawUpload) try { Raw(t, mips ? Frame.WithMips(px, w, h) : px); } catch (Exception e) { rawUpload = false; Plugin.Problem("fast texture upload, using the slower one", e); }
             if (!rawUpload) Slow(t, px);
-            t.Apply(false, true); return t;
+            t.Apply(mips && !rawUpload, true); return t;
         }
         static bool rawUpload = true;
         static unsafe void Raw(Texture2D t, byte[] px) { fixed (byte* p = px) t.LoadRawTextureData((IntPtr)p, px.Length); }
