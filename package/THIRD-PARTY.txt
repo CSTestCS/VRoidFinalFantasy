@@ -1,0 +1,11 @@
+This mod includes:
+
+BepInEx 6.0.0-be.735 (LGPL-2.1), unmodified, with the components it ships with.
+  Source: https://github.com/BepInEx/BepInEx  Licence: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+.NET Runtime (MIT), as shipped with BepInEx. https://github.com/dotnet/runtime
+StbImageSharp (public domain). https://github.com/StbSharp/StbImageSharp
+Sample avatar "VRM1_Constraint_Twist_Sample", (c) 2022 pixiv Inc., VRM Public License 1.0,
+  redistribution allowed. https://vrm.dev/licenses/1.0/
+
+FINAL FANTASY is a trademark of Square Enix. This is an unofficial fan project and contains no game files.
+Mixamo animations are not included; download them with your own Adobe account.

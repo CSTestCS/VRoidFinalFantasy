@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net6.0</TargetFramework><CheckEolTargetFramework>false</CheckEolTargetFramework><LangVersion>10</LangVersion></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Core/VRoidFF.Core.csproj" /></ItemGroup>
+</Project>

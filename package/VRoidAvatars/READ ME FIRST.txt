@@ -1,0 +1,60 @@
+VROID FINAL FANTASY
+Play the Steam version of FINAL FANTASY (Pixel Remaster) as your own VRoid avatars.
+
+
+INSTALL
+1. In Steam, right-click FINAL FANTASY > Manage > Browse local files.
+2. Open this zip and drag everything inside it into that folder,
+   next to "FINAL FANTASY.exe".
+3. Start the game from Steam. The first start takes a few minutes, may show a
+   blank window, and needs the internet. Later starts are normal.
+A sample avatar replaces every class until you add your own.
+
+
+ADD YOUR AVATARS
+1. In VRoid Studio, export your avatar as VRM (0.0 or 1.0 both work).
+2. In the game folder, open "VRoidAvatars" and put the .vrm file into the
+   folder of the class it should replace, for example "05 White Mage".
+3. Start the game, or press F8 if it is already running.
+
+"00 Everyone Else" is for classes without an avatar of their own. Empty that folder
+if you want those classes to keep their original look.
+Knight, Ninja, Master and the Wizards use the avatar of the class they were
+promoted from, unless you give them their own.
+Two party members of the same class share one avatar.
+
+
+ADD MIXAMO ANIMATIONS (optional - simple ones are built in)
+1. On mixamo.com pick an animation and press Download.
+   Format: FBX Binary (.fbx). Skin: either choice works.
+   Tick "In Place" for walking and running if it is offered.
+2. Name the file after the action it is for:
+
+   Idle.fbx         standing on the map
+   Walk.fbx         walking on the map
+   Battle Idle.fbx  waiting in battle
+   Attack.fbx       Magic.fbx     Item.fbx     Defend.fbx
+   Hurt.fbx         being hit
+   Weak.fbx         low health
+   KO.fbx           knocked out
+   Victory.fbx      after winning
+   Run.fbx          running away from battle
+
+   Most original Mixamo names, like "Sword And Shield Slash", are also understood.
+3. Put it in "VRoidAvatars\Animations" for everyone, or in a class folder for
+   just that class.
+
+
+IF SOMETHING LOOKS WRONG
+"VRoidAvatars\Log\mod log.txt" says which files were loaded and why any were skipped.
+"VRoidAvatars\Log\sprites seen.txt" lists the game pictures the mod recognised.
+Sizes and picture style can be changed in "Settings.txt".
+Steam Deck / Linux: set the game's launch options to
+   WINEDLLOVERRIDES="winhttp=n,b" %command%
+
+
+UNINSTALL
+Delete winhttp.dll, doorstop_config.ini, .doorstop_version and the folders BepInEx,
+dotnet and VRoidAvatars from the game folder. The mod never changes the game's own files
+or your saves. If you use other BepInEx mods, only delete
+"BepInEx\plugins\VRoidFinalFantasy" and "VRoidAvatars".

@@ -1,0 +1,14 @@
+# You normally don't need this file.
+#
+# If an avatar shows the wrong pose, open "Log\sprites seen.txt". It lists the name of every
+# picture the game used. Copy part of a name here and say what it is, then press F8 in the game:
+#
+#   part of the name = Class, Action
+#   part of the name = Class, Map, Action, Direction
+#
+# Actions:    Idle, Walk, Run, Battle Idle, Attack, Magic, Item, Defend, Hurt, Weak, KO, Victory
+# Directions: Down, Up, Left, Right
+#
+# Examples (remove the # to use a line like these):
+#   bc_ff1_p001_c00_07 = Warrior, Attack
+#   mo_ff1_p001_c00_03 = Warrior, Map, Walk, Left
