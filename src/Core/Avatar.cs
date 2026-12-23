@@ -242,6 +242,14 @@ namespace VRoidFF.Core
             return (FindVrm(root, 0), 0);
         }
 
+        /// <summary>True if every class looks the same, so it doesn't matter which class a character is.</summary>
+        public static bool OneForAll(string root)
+        {
+            var f = Resolve(root, 1).vrm; if (f == null) return false;
+            for (int j = 1; j <= 12; j++) { if (Resolve(root, j).vrm != f) return false; var d = Path.Combine(root, Naming.Folder(j)); if (Directory.Exists(d) && Directory.GetFiles(d).Any(IsFbx)) return false; }
+            return true;
+        }
+
         static readonly Dictionary<string, Lazy<Avatar>> shared = new();
         public static void Forget() { lock (shared) shared.Clear(); }
 

@@ -13,10 +13,11 @@ using VRoidFF.Core;
 using Image = UnityEngine.UI.Image;
 using Object = UnityEngine.Object;
 using Avatar = VRoidFF.Core.Avatar;
+using Renderer = UnityEngine.Renderer;
 
 namespace VRoidFF
 {
-    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.2.0")]
+    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.3.0")]
     public sealed class Plugin : BasePlugin
     {
         public static string Folder; static StreamWriter file; static readonly object Gate = new();
@@ -26,7 +27,7 @@ namespace VRoidFF
             Folder = Path.Combine(Paths.GameRootPath, "VRoidAvatars");
             Library.CreateFolders(Folder); Directory.CreateDirectory(Path.Combine(Folder, "Log"));
             try { file = new StreamWriter(Path.Combine(Folder, "Log", "mod log.txt"), false) { AutoFlush = true }; } catch { /* still logs to BepInEx */ }
-            Source = Log; Say("VRoid Final Fantasy 1.2.0, Unity " + Application.unityVersion);
+            Source = Log; Say("VRoid Final Fantasy 1.3.0, Unity " + Application.unityVersion);
             Il2CppInterop.Runtime.Injection.ClassInjector.RegisterTypeInIl2Cpp<Toast>();
             AddComponent<Runner>();
         }
@@ -51,12 +52,12 @@ namespace VRoidFF
         void Start()
         {
             try { swapper = new Swapper(); toast = gameObject.AddComponent(Il2CppType.Of<Toast>()).TryCast<Toast>(); toast.enabled = false; } catch (Exception e) { Plugin.Problem("start", e); }
-            try { Hook(); } catch (Exception e) { Plugin.Problem("onBeforeRender hook", e); }
+            try { Hook(); } catch (Exception e) { Plugin.Problem("before-render hook", e); }
         }
 
         // Runs after every script's LateUpdate, so the game can't put its own sprite back before drawing.
         // Kept separate so that a Unity version without this event only loses the event.
-        [HideFromIl2Cpp] void Hook() => Application.add_onBeforeRender(DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(BeforeRender)));
+        [HideFromIl2Cpp] void Hook() => Canvas.add_willRenderCanvases(DelegateSupport.ConvertDelegate<Canvas.WillRenderCanvases>(new Action(BeforeRender)));
 
         void LateUpdate()
         {
@@ -186,7 +187,9 @@ namespace VRoidFF
         public SpriteInfo Info; public PoseTracker Pose = new(); public bool Changed;
         // Where the original character stands relative to its object, and how tall it is
         public float RefH, RefY, RefX, Aspect = 1; public Animator Anim; public bool AnimChecked;
-        public bool Alive => Sr != null || Img != null;
+        // A battle character that isn't a sprite: Rd is the game's own renderer, hidden behind our stand-in Sr.
+        public Renderer Rd; public bool IsMesh; public IntPtr TexPtr; public Vector3 Offset; public float LastFound; public bool WasOn = true, Mirrored;
+        public bool Alive => IsMesh ? Rd != null && Sr != null : Sr != null || Img != null;
         public Sprite Current { get => Sr != null ? Sr.sprite : Img.sprite; }
     }
 
@@ -270,6 +273,8 @@ namespace VRoidFF
         readonly Dictionary<IntPtr, IntPtr> ignored = new(); readonly List<Uploaded> uploads = new();
         readonly HashSet<string> seen = new(); float nextClear; bool animatorWorks = true;
 
+        public const string StandInName = "VRoid stand-in";
+        readonly BattleFinder battle = new(); readonly Dictionary<IntPtr, Actor> madeFor = new(); bool oneForAll, canForceOff = true;
         readonly SharpView view = new(); long uploadedBytes;
         public float Fidelity => set.Fidelity;
 
@@ -278,6 +283,7 @@ namespace VRoidFF
         void Read()
         {
             set = Settings.Load(Path.Combine(Plugin.Folder, "Settings.txt")); if (Screen.height > 0) set.ScreenHeight = Screen.height; Plugin.Say($"Fidelity {set.Fidelity * 100:0}%, screen height {set.ScreenHeight}");
+            oneForAll = Library.OneForAll(Plugin.Folder);
             overrides = Naming.ReadOverrides(Path.Combine(Plugin.Folder, "Sprite names.txt"));
             for (int j = 0; j <= 12; j++) { var (f, src) = Library.Resolve(Plugin.Folder, j); if (f != null && src == j) Plugin.Say($"Found {Path.GetFileName(f)} in {Naming.Folder(j)}"); }
         }
@@ -286,14 +292,14 @@ namespace VRoidFF
         {
             Avatar.StopDrawing(); Library.Forget(); view.Undo();
             foreach (var a in actors.Values) if (a.Alive) Restore(a);
-            actors.Clear(); ignored.Clear(); avatars.Clear(); warmed.Clear(); mine.Clear();
+            actors.Clear(); ignored.Clear(); avatars.Clear(); warmed.Clear(); mine.Clear(); madeFor.Clear();
             foreach (var u in uploads) Free(u);
             uploads.Clear(); Read();
         }
 
         void Free(Uploaded u)
         {
-            foreach (var s in u.Sprites) if (s.s != null) { mine.Remove(s.s.Pointer); Object.Destroy(s.s); }
+            foreach (var s in u.Sprites) if (s.s != null) { mine.Remove(s.s.Pointer); madeFor.Remove(s.s.Pointer); Object.Destroy(s.s); }
             foreach (var t in u.Textures) if (t != null) Object.Destroy(t);
             u.Sprites.Clear(); u.Textures.Clear(); uploadedBytes -= u.Bytes; u.Bytes = 0;
         }
@@ -305,7 +311,11 @@ namespace VRoidFF
             foreach (var u in uploads) if (u.Bytes > 0 && Time.unscaledTime - u.Used > 10) Free(u);
         }
 
-        static void Restore(Actor a) { if (a.Mine == null) return; if (a.Sr != null) { if (a.Original != null) a.Sr.sprite = a.Original; } else a.Img.overrideSprite = null; }
+        void Restore(Actor a)
+        {
+            if (a.IsMesh) { if (a.Rd != null) Hide(a, false); if (a.Sr != null) Object.Destroy(a.Sr.gameObject); return; }
+            if (a.Mine == null) return; if (a.Sr != null) { if (a.Original != null) a.Sr.sprite = a.Original; } else a.Img.overrideSprite = null;
+        }
 
         // ---- Finding characters ---------------------------------------------------------------
 
@@ -313,9 +323,10 @@ namespace VRoidFF
         {
             if (set.Hd && set.SharpenGame) try { view.Update(actors.Values, set.Fidelity); } catch (Exception e) { Plugin.Problem("sharper game picture", e); }
             if (Time.unscaledTime > nextClear) { nextClear = Time.unscaledTime + 5; ignored.Clear(); SaveMemory(); try { ReportOtherRenderers(); } catch (Exception e) { Plugin.Problem("renderer report", e); } }
+            try { ScanBattle(); } catch (Exception e) { Plugin.Problem("battle characters", e); }
             foreach (var o in Object.FindObjectsOfType(Il2CppType.Of<SpriteRenderer>()))
             {
-                var r = o.TryCast<SpriteRenderer>(); if (r == null || actors.ContainsKey(r.Pointer)) continue;
+                var r = o.TryCast<SpriteRenderer>(); if (r == null || actors.ContainsKey(r.Pointer) || r.name == StandInName) continue;
                 var s = r.sprite; if (s != null) Consider(r.Pointer, s, r, null);
             }
             foreach (var o in Object.FindObjectsOfType(Il2CppType.Of<Image>()))
@@ -325,13 +336,67 @@ namespace VRoidFF
             }
         }
 
+        /// <summary>Battle characters. Each gets a sprite of its own in front of the game's hidden one.</summary>
+        void ScanBattle()
+        {
+            foreach (var f in battle.Scan())
+            {
+                int job = f.Job > 0 ? f.Job : oneForAll ? 1 : 0; if (job == 0 || Library.Resolve(Plugin.Folder, job).vrm == null) continue;
+                if (!actors.TryGetValue(f.Rd.Pointer, out var a))
+                {
+                    var go = new GameObject(StandInName) { layer = f.Rd.gameObject.layer, hideFlags = HideFlags.HideAndDontSave }; var sr = go.AddComponent(Il2CppType.Of<SpriteRenderer>()).TryCast<SpriteRenderer>();
+                    sr.sortingLayerID = f.Rd.sortingLayerID; sr.sortingOrder = f.Rd.sortingOrder;
+                    actors[f.Rd.Pointer] = a = new Actor { IsMesh = true, Rd = f.Rd, Sr = sr, Ptr = f.Rd.Pointer, Tf = f.Rd.transform, Mirrored = f.Rd.transform.lossyScale.x < 0 };
+                }
+                a.LastFound = Time.unscaledTime;
+                bool changed = a.TexPtr != f.Tex.Pointer; a.TexPtr = f.Tex.Pointer; a.Changed |= changed;
+                a.Info = new SpriteInfo { Job = job, Battle = true, Act = f.Act, ActKnown = f.Known, Key = f.Tex.name };
+                var b = f.Rd.bounds; float h = b.size.y;
+                if (h > a.RefH * 1.01f && f.Act != Act.Attack) { a.RefH = h; a.Offset = new Vector3(b.center.x, b.min.y, b.center.z) - a.Tf.position; }
+                if (warmed.Add((job, true))) Load(job);
+            }
+        }
+
+        // Hides the game's renderer without touching the on/off switch the game itself uses.
+        void Hide(Actor a, bool hide)
+        {
+            if (canForceOff) try { ForceOff(a.Rd, hide); return; } catch (Exception e) { canForceOff = false; Plugin.Problem("hiding the original, using the other way", e); }
+            a.Rd.enabled = !hide;
+        }
+        static void ForceOff(Renderer r, bool off) => r.forceRenderingOff = off;
+
+        void ShowMesh(Actor a)
+        {
+            if (canForceOff) a.WasOn = a.Rd.enabled; // otherwise 'enabled' is ours
+            bool on = a.WasOn && a.Rd.gameObject.activeInHierarchy; if (a.Sr.gameObject.activeSelf != on) a.Sr.gameObject.SetActive(on);
+            a.Sr.transform.position = a.Tf.position + a.Offset; a.Sr.flipX = a.Tf.lossyScale.x < 0 != a.Mirrored; // turned around since the battle began
+            var m = a.Rd.sharedMaterial; if (m != null && m.HasProperty("_Color")) { var c = m.color; a.Sr.color = new Color(1, 1, 1, c.a); }
+            a.Sr.sortingOrder = a.Rd.sortingOrder; if (a.Sr.sprite == null || a.Sr.sprite.Pointer != a.MinePtr) a.Sr.sprite = a.Mine; Hide(a, true);
+        }
+
         void Consider(IntPtr p, Sprite s, SpriteRenderer sr, Image img)
         {
             if (ignored.TryGetValue(p, out var known) && known == s.Pointer) return;
             var tf = sr != null ? sr.transform : img.transform;
-            if (!Identify(s, tf, out var info)) { ignored[p] = s.Pointer; return; }
+            // The game sometimes copies a character we already replaced: carry on from the original picture.
+            if (madeFor.TryGetValue(s.Pointer, out var source) && source.Original != null) s = source.Original;
+            if (!Identify(s, tf, out var info) || !Wanted(tf, info, sr != null)) { ignored[p] = s.Pointer; return; }
             var a = new Actor { Sr = sr, Img = img, Ptr = p, Tf = tf }; actors[p] = a; Take(a, s, info);
         }
+
+        /// <summary>Skips the hidden copies the minimap keeps of every class, but notes who is in the party.</summary>
+        bool Wanted(Transform tf, SpriteInfo info, bool sprite)
+        {
+            if (!sprite || info.Battle) return true; bool minimap = false;
+            for (int n = 0; tf != null && n < 8; n++, tf = tf.parent)
+            {
+                var name = tf.name; if (name == "FieldMinimapEntity") minimap = true;
+                if (name.StartsWith("ResidentPartyEntity")) { try { battle.SawPartyMember(tf.GetSiblingIndex(), info.Job); } catch (Exception e) { Plugin.Problem("party order", e); } break; }
+            }
+            if (!minimap) battle.SawLeader(info.Job); return !minimap;
+        }
+
+        static bool InMenuPortrait(Transform tf) { for (int n = 0; tf != null && n < 5; n++, tf = tf.parent) if (tf.name.StartsWith("chara_rect")) return true; return false; }
 
         bool Identify(Sprite s, Transform tf, out SpriteInfo info)
         {
@@ -340,7 +405,9 @@ namespace VRoidFF
             foreach (var (text, i) in overrides)
                 if (i.Job > 0 && (name.Contains(text, StringComparison.OrdinalIgnoreCase) || tex.Contains(text, StringComparison.OrdinalIgnoreCase))) { info = i; ok = true; break; }
             if (!ok) ok = Naming.Parse(name, out info);
-            if (!ok && Naming.Parse(tex, out info)) { ok = true; Naming.ReadPose(name + " " + tex.Substring(Math.Min(tex.Length, 12)), ref info); }
+            if (!ok && Naming.Parse(tex, out info)) { ok = true; Naming.ReadPose(name, ref info); } // the image name ends in random letters
+            // Menu portraits don't say which class they are, which only matters if classes look different.
+            if (!ok && oneForAll && Naming.PlainPose(name, out var act) && InMenuPortrait(tf)) { ok = true; info = new SpriteInfo { Job = 1, Battle = true, Act = act, ActKnown = true }; }
             if (seen.Count < 4000 && seen.Add(name + "|" + tex)) Record(name, tex, tf, ok, info);
             return ok;
         }
@@ -403,13 +470,13 @@ namespace VRoidFF
             gone.Clear(); var held = actors.Count > 0 ? Controls.Held() : Dir.Unknown;
             foreach (var a in actors.Values)
             {
-                if (!a.Alive) { gone.Add(a.Ptr); continue; }
+                if (!a.Alive) { if (a.IsMesh && a.Sr != null) Object.Destroy(a.Sr.gameObject); gone.Add(a.Ptr); continue; }
                 if (!Refresh(a)) { gone.Add(a.Ptr); continue; }
                 var t = Load(a.Info.Job); if (!t.IsCompleted || t.Result == null) continue; var av = t.Result;
                 if (a.Info.Battle && !a.Info.ActKnown) AskAnimator(a);
                 var p = a.Tf.position; var sc = a.Tf.lossyScale; bool flip = (a.Sr != null && a.Sr.flipX) ^ (sc.x < 0);
-                bool battle = a.Info.Battle;
-                a.Pose.Update(a.Info, a.Changed, a.Img != null ? 0 : p.x, a.Img != null ? 0 : p.y, a.RefH * Math.Abs(sc.y), flip, dt, (x, d) => av.Get(x, battle, d).Length, a.Img != null ? Dir.Unknown : held);
+                bool inBattle = a.Info.Battle;
+                a.Pose.Update(a.Info, a.Changed, a.Img != null ? 0 : p.x, a.Img != null ? 0 : p.y, a.RefH * (a.IsMesh ? 1 : Math.Abs(sc.y)), flip, dt, (x, d) => av.Get(x, inBattle, d).Length, a.Img != null ? Dir.Unknown : held);
                 var src = a.Pose.Facing.Source; if (src != "" && seen.Add("facing|" + src)) Plugin.Say("Facing on the map follows " + src);
                 a.Changed = false; Choose(a, av);
             }
@@ -420,6 +487,7 @@ namespace VRoidFF
         /// <summary>Notices when the game switched the sprite. False if it no longer shows a character.</summary>
         bool Refresh(Actor a)
         {
+            if (a.IsMesh) { if (Time.unscaledTime - a.LastFound < 0.6f || !a.Rd.gameObject.activeInHierarchy) return true; Restore(a); return false; }
             var cur = a.Current; if (cur == null) return false; var p = cur.Pointer;
             if (p == a.OriginalPtr || p == a.MinePtr || mine.Contains(p)) return true;
             if (!Identify(cur, a.Tf, out var info)) { if (a.Img != null) a.Img.overrideSprite = null; return false; }
@@ -456,6 +524,7 @@ namespace VRoidFF
             foreach (var a in actors.Values)
             {
                 if (a.Mine == null || !a.Alive) continue;
+                if (a.IsMesh) { ShowMesh(a); continue; }
                 if (a.Sr != null) { var c = a.Sr.sprite; if (c == null || c.Pointer == a.MinePtr) continue; if (c.Pointer != a.OriginalPtr && !mine.Contains(c.Pointer) && !Refresh(a)) continue; if (a.Mine != null) a.Sr.sprite = a.Mine; }
                 else { var c = a.Img.overrideSprite; if (c == null || c.Pointer != a.MinePtr) a.Img.overrideSprite = a.Mine; }
             }
@@ -483,7 +552,7 @@ namespace VRoidFF
                 var pivot = new Vector2((S * 0.5f - a.RefX * ppu - f.X) / f.W, (S * View.Foot - a.RefY * ppu - f.Y) / f.H); sp = Make(tex, f.W, f.H, pivot, ppu);
             }
             if (!up.Textures.Contains(tex)) { up.Textures.Add(tex); long n = tex.width * tex.height * 4L; if (set.Hd) n = n * 4 / 3; up.Bytes += n; uploadedBytes += n; }
-            up.Sprites.Add((key.Item1, key.Item2, key.Item3, sp)); mine.Add(sp.Pointer); return sp;
+            up.Sprites.Add((key.Item1, key.Item2, key.Item3, sp)); mine.Add(sp.Pointer); if (!a.IsMesh) madeFor[sp.Pointer] = a; return sp;
         }
 
         static Sprite Make(Texture2D t, int w, int h, Vector2 pivot, float ppu)

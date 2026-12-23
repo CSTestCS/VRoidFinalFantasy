@@ -86,9 +86,25 @@ namespace VRoidFF.Core
                 if (d != Dir.Unknown) info.Dir = d;
             }
             if (info.Battle) info.Dir = Dir.Unknown; // the party always faces the enemy; L and R can mean hands there
+            if (!info.Battle && info.Dir == Dir.Unknown && tk.Length > 0 && tk[0] == "default") info.Dir = Dir.Down; // Default_00 is the front view, next to WalkL and WalkB
             info.ActKnown = FindAct(string.Join(" ", tk.Where(t => t is not ("down" or "up"))), out info.Act);
             if (!info.ActKnown) info.Act = info.Battle ? Act.BattleIdle : Act.Idle;
             else if (info.Battle && info.Act == Act.Idle) info.Act = Act.BattleIdle;
+        }
+
+        static readonly Regex Plain = new(@"^([A-Za-z]+(?:_[A-Za-z]+)?)_?\d*(\(Clone\))?$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// Battle pictures are only called "Default_00", "Down_00" (knocked out) and so on, without a class code.
+        /// Only meaningful for something already known to be a party member.
+        /// </summary>
+        public static bool PlainPose(string name, out Act act)
+        {
+            act = Act.BattleIdle; var m = Plain.Match(name ?? ""); if (!m.Success) return false;
+            var w = m.Groups[1].Value; if (Regex.IsMatch(w, "shadow|weapon|effect|^wp|cursor|^bg|icon", RegexOptions.IgnoreCase)) return false;
+            if (w.StartsWith("Default", StringComparison.OrdinalIgnoreCase)) return true;
+            if (w.StartsWith("Down", StringComparison.OrdinalIgnoreCase)) { act = Act.KO; return true; }
+            if (!FindAct(w, out act)) return false; if (act == Act.Idle) act = Act.BattleIdle; return true;
         }
 
         /// <summary>"text in the sprite name = Class, Action, Direction" lines written by the player.</summary>

@@ -25,7 +25,8 @@ The game draws battles into a 384 x 216 picture and stretches it, so Fidelity en
 
 Avatar loading (VRM 0.x and 1.0), Mixamo retargeting, drawing and pose selection are tested outside the game.
 A player has confirmed that 1.0 works in the game.
-**Not yet confirmed in the game:** the picture enlarging from 1.1 and the facing logic from 1.2; `Log/mod log.txt` says what it did. Class codes (`bc_ff1_p001`-`p012` in battle,
+Players' logs confirm map avatars, facing and picture enlarging.
+**Not yet confirmed in the game:** battle avatars, which 1.3 finds in a new way. `Log/battle.txt` and `Log/game classes.txt` record what the battle is made of. Class codes (`bc_ff1_p001`-`p012` in battle,
 `mo_ff1_p001`-`p012` on maps) come from published mods; the order of the classes and the names of battle poses are assumptions.
 `Log/sprites seen.txt` shows what the game really uses and `Sprite names.txt` can correct it without a new build.
 
