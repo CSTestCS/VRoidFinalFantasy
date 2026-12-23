@@ -26,7 +26,7 @@ Two party members of the same class share one avatar.
 
 PICTURE DETAIL
 Press F7 in the game for more detail and F6 for less, from 0% (blocky) to 100%
-(clear HD). The avatars are redrawn in a few seconds and your choice is saved.
+(clear HD). 100% matches your screen, and your choice is saved.
 To see faces better, also raise "Battle size", "Map size" or "Head size" in
 "Settings.txt".
 

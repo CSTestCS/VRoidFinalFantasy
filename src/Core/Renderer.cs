@@ -64,27 +64,51 @@ namespace VRoidFF.Core
             return w;
         }
 
-        public static byte[] Render(VrmModel m, IClip clip, float time, View v)
+        /// <summary>Working memory, kept by each drawing thread between frames.</summary>
+        sealed class Scratch { public Vector4[] Col = Array.Empty<Vector4>(); public float[] Z = Array.Empty<float>(); public bool[] Solid = Array.Empty<bool>(), Inked = Array.Empty<bool>(); public Vector3[][] Pos, Nrm; }
+        [ThreadStatic] static Scratch scratch;
+        public static void FreeScratch() => scratch = null;
+
+        /// <summary>The complete frame, for previews.</summary>
+        public static byte[] Render(VrmModel m, IClip clip, float time, View v) => Draw(m, clip, time, v).Cut(0, 0, v.Size, v.Size);
+
+        public static Frame Draw(VrmModel m, IClip clip, float time, View v)
         {
-            const int SS = 2; int N = v.Size * SS; var col = new Vector4[N * N]; var zb = new float[N * N]; Array.Fill(zb, float.MinValue);
+            const int SS = 2; int N = v.Size * SS;
             var world = PoseWorld(m, clip, time, v.HeadScale);
             float yaw = v.Yaw + (m.IsVrm1 ? 0 : MathF.PI);
             float k = View.Fill * N / m.Height;
             var view = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateRotationX(v.Pitch) * Matrix4x4.CreateScale(k) * Matrix4x4.CreateTranslation(N / 2f, View.Foot * N, 0);
             var light = Vector3.Normalize(new Vector3(-0.35f, 0.55f, 0.85f));
-            Vector3[] wp = null, wn = null;
-            foreach (var p in m.Prims)
+            var sc = scratch ??= new Scratch(); int pc = m.Prims.Count;
+            if (sc.Pos == null || sc.Pos.Length < pc) { sc.Pos = new Vector3[pc][]; sc.Nrm = new Vector3[pc][]; }
+            float bx0 = N, by0 = N, bx1 = 0, by1 = 0;
+            for (int pi = 0; pi < pc; pi++)
             {
-                Skin(m, p, world, v.EyesClosed, ref wp, ref wn); int n = p.Pos.Length; var mat = p.Mat;
-                for (int i = 0; i < n; i++) { wp[i] = Vector3.Transform(wp[i], view); var q = Vector3.TransformNormal(wn[i], view); float l = q.Length(); wn[i] = l > 0 ? q / l : Vector3.UnitZ; }
+                var p = m.Prims[pi]; Skin(m, p, world, v.EyesClosed, ref sc.Pos[pi], ref sc.Nrm[pi]); var wp = sc.Pos[pi]; var wn = sc.Nrm[pi]; int n = p.Pos.Length;
+                for (int i = 0; i < n; i++)
+                {
+                    var t = wp[i] = Vector3.Transform(wp[i], view); var q = Vector3.TransformNormal(wn[i], view); float l = q.Length(); wn[i] = l > 0 ? q / l : Vector3.UnitZ;
+                    bx0 = Math.Min(bx0, t.X); bx1 = Math.Max(bx1, t.X); by0 = Math.Min(by0, t.Y); by1 = Math.Max(by1, t.Y);
+                }
+            }
+            // Only the part of the frame that the avatar covers is allocated and drawn.
+            int pad = SS * 2 + (int)MathF.Ceiling(N * v.OutlineWidth);
+            int rx = Math.Clamp((int)bx0 - pad, 0, N - SS) / SS * SS, ry = Math.Clamp((int)by0 - pad, 0, N - SS) / SS * SS;
+            int rw = Math.Clamp(((int)bx1 + pad) / SS * SS + SS - rx, SS, N - rx), rh = Math.Clamp(((int)by1 + pad) / SS * SS + SS - ry, SS, N - ry), area0 = rw * rh;
+            if (sc.Col.Length < area0) { sc.Col = new Vector4[area0]; sc.Z = new float[area0]; sc.Solid = new bool[area0]; sc.Inked = new bool[area0]; }
+            var col = sc.Col; var zb = sc.Z; Array.Clear(col, 0, area0); Array.Fill(zb, float.MinValue, 0, area0);
+            for (int pi = 0; pi < pc; pi++)
+            {
+                var p = m.Prims[pi]; var wp = sc.Pos[pi]; var wn = sc.Nrm[pi]; var mat = p.Mat;
                 var tex = mat.Main; var stex = mat.ShadeTex;
                 for (int t = 0; t + 2 < p.Idx.Length; t += 3)
                 {
                     int i0 = p.Idx[t], i1 = p.Idx[t + 1], i2 = p.Idx[t + 2]; Vector3 a = wp[i0], b = wp[i1], c = wp[i2];
                     float area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X); if (area == 0 || float.IsNaN(area)) continue;
                     bool back = area < 0; if (back && !mat.DoubleSided) continue;
-                    int x0 = Math.Max(0, (int)MathF.Ceiling(Math.Min(a.X, Math.Min(b.X, c.X)) - 0.5f)), x1 = Math.Min(N - 1, (int)MathF.Floor(Math.Max(a.X, Math.Max(b.X, c.X)) - 0.5f));
-                    int y0 = Math.Max(0, (int)MathF.Ceiling(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5f)), y1 = Math.Min(N - 1, (int)MathF.Floor(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - 0.5f));
+                    int x0 = Math.Max(rx, (int)MathF.Ceiling(Math.Min(a.X, Math.Min(b.X, c.X)) - 0.5f)), x1 = Math.Min(rx + rw - 1, (int)MathF.Floor(Math.Max(a.X, Math.Max(b.X, c.X)) - 0.5f));
+                    int y0 = Math.Max(ry, (int)MathF.Ceiling(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5f)), y1 = Math.Min(ry + rh - 1, (int)MathF.Floor(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - 0.5f));
                     if (x0 > x1 || y0 > y1) continue;
                     float inv = 1 / area; Vector2 u0 = p.Uv[i0], u1 = p.Uv[i1], u2 = p.Uv[i2];
                     float uvA = Math.Abs((u1.X - u0.X) * (u2.Y - u0.Y) - (u1.Y - u0.Y) * (u2.X - u0.X)) * Math.Abs(inv);
@@ -94,7 +118,7 @@ namespace VRoidFF.Core
                         float px = x + 0.5f, py = y + 0.5f;
                         float w0 = ((b.X - px) * (c.Y - py) - (b.Y - py) * (c.X - px)) * inv, w1 = ((c.X - px) * (a.Y - py) - (c.Y - py) * (a.X - px)) * inv, w2 = 1 - w0 - w1;
                         if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-                        float z = a.Z * w0 + b.Z * w1 + c.Z * w2; int o = y * N + x; if (z <= zb[o]) continue;
+                        float z = a.Z * w0 + b.Z * w1 + c.Z * w2; int o = (y - ry) * rw + x - rx; if (z <= zb[o]) continue;
                         var uv = u0 * w0 + u1 * w1 + u2 * w2;
                         var s = Sample(tex, lod, uv); float al = s.W * mat.Color.W;
                         if (mat.Mask) { if (al < mat.Cutoff) continue; al = 1; } else if (!mat.Blend) al = 1; else if (al < 0.004f) continue;
@@ -111,34 +135,31 @@ namespace VRoidFF.Core
                     }
                 }
             }
-            return Resolve(col, N, SS, v);
-        }
-
-        // Colours in 'col' are premultiplied. Adds a thin dark silhouette so the avatar reads against busy backgrounds.
-        static byte[] Resolve(Vector4[] col, int N, int ss, View v)
-        {
-            if (v.Outline)
+            if (v.Outline) Ink(sc, N, rx, ry, rw, rh, v.OutlineWidth);
+            // Average the 2 x 2 samples of every pixel. Colours in 'col' are premultiplied.
+            int W = rw / SS, H = rh / SS; var res = new byte[W * H * 4];
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
             {
-                // Stamp a disc of ink around every edge pixel of the silhouette. Cost follows the outline, not the frame.
-                var ink = new Vector4(0.10f, 0.07f, 0.12f, 1); int r = Math.Max(1, (int)MathF.Round(N * v.OutlineWidth)); var solid = new bool[N * N];
-                for (int i = 0; i < solid.Length; i++) solid[i] = col[i].W > 0.5f;
-                var inked = new bool[N * N];
-                for (int y = r; y < N - r; y++) for (int x = r; x < N - r; x++)
-                {
-                    int o = y * N + x; if (!solid[o] || (solid[o - 1] && solid[o + 1] && solid[o - N] && solid[o + N])) continue;
-                    for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++)
-                    { int q = o + j * N + i; if (i * i + j * j <= r * r + 1 && !solid[q] && !inked[q]) { inked[q] = true; col[q] += ink * (1 - col[q].W); } }
-                }
-            }
-            int S = N / ss; var res = new byte[S * S * 4];
-            for (int y = 0; y < S; y++) for (int x = 0; x < S; x++)
-            {
-                Vector4 c = default; for (int j = 0; j < ss; j++) for (int i = 0; i < ss; i++) c += col[(y * ss + j) * N + x * ss + i];
-                c /= ss * ss; int o = (y * S + x) * 4; if (c.W <= 0) continue;
+                Vector4 c = default; for (int j = 0; j < SS; j++) for (int i = 0; i < SS; i++) c += col[(y * SS + j) * rw + x * SS + i];
+                c /= SS * SS; int o = (y * W + x) * 4; if (c.W <= 0) continue;
                 res[o] = B(c.X / c.W); res[o + 1] = B(c.Y / c.W); res[o + 2] = B(c.Z / c.W); res[o + 3] = B(c.W);
             }
-            return res;
+            return Frame.Trim(res, v.Size, rx / SS, ry / SS, W, H);
         }
+
+        /// <summary>A thin dark silhouette, so the avatar reads against busy backgrounds. Cost follows the outline, not the frame.</summary>
+        static void Ink(Scratch sc, int N, int rx, int ry, int w, int h, float width)
+        {
+            var ink = new Vector4(0.10f, 0.07f, 0.12f, 1); int r = Math.Max(1, (int)MathF.Round(N * width)); var col = sc.Col; var solid = sc.Solid; var inked = sc.Inked; Array.Clear(inked, 0, w * h);
+            for (int i = 0; i < w * h; i++) solid[i] = col[i].W > 0.5f;
+            for (int y = r; y < h - r; y++) for (int x = r; x < w - r; x++)
+            {
+                int o = y * w + x; if (!solid[o] || (solid[o - 1] && solid[o + 1] && solid[o - w] && solid[o + w])) continue;
+                for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++)
+                { int q = o + j * w + i; if (i * i + j * j <= r * r + 1 && !solid[q] && !inked[q]) { inked[q] = true; col[q] += ink * (1 - col[q].W); } }
+            }
+        }
+
         static byte B(float f) => (byte)Math.Clamp(f * 255 + 0.5f, 0, 255);
 
         static int Lod(Tex t, float uvPerPixel)

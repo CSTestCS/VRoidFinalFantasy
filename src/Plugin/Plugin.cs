@@ -16,7 +16,7 @@ using Avatar = VRoidFF.Core.Avatar;
 
 namespace VRoidFF
 {
-    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.1.0")]
+    [BepInPlugin("vroid.finalfantasy", "VRoid Final Fantasy", "1.2.0")]
     public sealed class Plugin : BasePlugin
     {
         public static string Folder; static StreamWriter file; static readonly object Gate = new();
@@ -26,7 +26,7 @@ namespace VRoidFF
             Folder = Path.Combine(Paths.GameRootPath, "VRoidAvatars");
             Library.CreateFolders(Folder); Directory.CreateDirectory(Path.Combine(Folder, "Log"));
             try { file = new StreamWriter(Path.Combine(Folder, "Log", "mod log.txt"), false) { AutoFlush = true }; } catch { /* still logs to BepInEx */ }
-            Source = Log; Say("VRoid Final Fantasy 1.1.0, Unity " + Application.unityVersion);
+            Source = Log; Say("VRoid Final Fantasy 1.2.0, Unity " + Application.unityVersion);
             Il2CppInterop.Runtime.Injection.ClassInjector.RegisterTypeInIl2Cpp<Toast>();
             AddComponent<Runner>();
         }
@@ -99,6 +99,67 @@ namespace VRoidFF
         }
     }
 
+    /// <summary>The direction the player is holding on the keyboard or a controller.</summary>
+    static class Controls
+    {
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+        [StructLayout(LayoutKind.Sequential)] struct Pad { public uint Packet; public ushort Buttons; public byte Lt, Rt; public short Lx, Ly, Rx, Ry; }
+        [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint i, out Pad p);
+        [StructLayout(LayoutKind.Sequential)] struct Joy { public uint Size, Flags, X, Y, Z, R, U, V, Buttons, Number, Pov, R1, R2; }
+        [DllImport("winmm.dll")] static extern uint joyGetPosEx(uint id, ref Joy j);
+
+        static readonly Dir[] All = { Dir.Down, Dir.Up, Dir.Left, Dir.Right };
+        static readonly int[][] Keys = { new[] { 0x28, 'S', 0x62 }, new[] { 0x26, 'W', 0x68 }, new[] { 0x25, 'A', 0x64 }, new[] { 0x27, 'D', 0x66 } };
+        static readonly bool[] was = new bool[5]; static readonly float[] retry = new float[5]; static bool noXinput, noJoy; static Dir current;
+
+        public static Dir Held()
+        {
+            var now = new bool[5];
+            try
+            {
+                GetWindowThreadProcessId(GetForegroundWindow(), out var pid); if (pid != (uint)Environment.ProcessId) return current = Dir.Unknown;
+                for (int i = 0; i < 4; i++) foreach (int k in Keys[i]) if ((GetAsyncKeyState(k) & 0x8000) != 0) now[(int)All[i]] = true;
+            }
+            catch { }
+            Pads(now);
+            // With two directions held, the newest one leads until it is let go.
+            foreach (var d in All) if (now[(int)d] && !was[(int)d]) current = d;
+            if (!now[(int)current]) { current = Dir.Unknown; foreach (var d in All) if (now[(int)d]) current = d; }
+            Array.Copy(now, was, 5); return current;
+        }
+
+        static void Pads(bool[] now)
+        {
+            bool found = false; float t = Time.unscaledTime;
+            // Asking about an unplugged controller is slow, so that is only done every few seconds.
+            if (!noXinput) try
+            {
+                for (uint i = 0; i < 4; i++)
+                {
+                    if (t < retry[i]) continue; if (XInputGetState(i, out var p) != 0) { retry[i] = t + 3 + i; continue; }
+                    found = true; Stick(now, p.Lx / 32768f, p.Ly / 32768f);
+                    if ((p.Buttons & 1) != 0) now[(int)Dir.Up] = true; if ((p.Buttons & 2) != 0) now[(int)Dir.Down] = true; if ((p.Buttons & 4) != 0) now[(int)Dir.Left] = true; if ((p.Buttons & 8) != 0) now[(int)Dir.Right] = true;
+                }
+            }
+            catch { noXinput = true; }
+            if (found || noJoy || t < retry[4]) return;
+            try
+            {
+                var j = new Joy { Size = (uint)Marshal.SizeOf<Joy>(), Flags = 0xFF }; if (joyGetPosEx(0, ref j) != 0) { retry[4] = t + 3; return; }
+                Stick(now, j.X / 32768f - 1, 1 - j.Y / 32768f);
+                if (j.Pov <= 35900) now[(int)(j.Pov < 4500 || j.Pov >= 31500 ? Dir.Up : j.Pov < 13500 ? Dir.Right : j.Pov < 22500 ? Dir.Down : Dir.Left)] = true;
+            }
+            catch { noJoy = true; }
+        }
+        static void Stick(bool[] now, float x, float y)
+        {
+            if (Math.Max(Math.Abs(x), Math.Abs(y)) < 0.4f) return;
+            now[(int)(Math.Abs(x) > Math.Abs(y) ? x < 0 ? Dir.Left : Dir.Right : y < 0 ? Dir.Down : Dir.Up)] = true;
+        }
+    }
+
     /// <summary>A short message in the corner of the screen.</summary>
     public sealed class Toast : MonoBehaviour
     {
@@ -150,6 +211,8 @@ namespace VRoidFF
             {
                 var c = cams[i]; if (c == null || (c.cullingMask & layers) == 0) continue; var rt = c.targetTexture;
                 Once(told, $"Camera '{c.name}' ({(any.Info.Battle ? "battle" : "map")}) draws to {(rt == null ? "the screen" : $"'{rt.name}', originally or now {rt.width} x {rt.height}")}; screen {Screen.width} x {Screen.height}");
+                if (c.orthographic && c.orthographicSize > 0 && told.Add(any.Info.Battle ? "size battle" : "size map"))
+                    Plugin.Say($"A {(any.Info.Battle ? "battle" : "map")} character is about {any.RefH * Math.Abs(any.Tf.lossyScale.y) / (2 * c.orthographicSize) * Screen.height:0} pixels tall on the screen");
                 if (rt != null) Enlarge(rt, c, fidelity);
             }
             // The game may attach its small picture only while drawing. Then look for it among all pictures instead.
@@ -214,14 +277,14 @@ namespace VRoidFF
 
         void Read()
         {
-            set = Settings.Load(Path.Combine(Plugin.Folder, "Settings.txt")); Plugin.Say($"Fidelity {set.Fidelity * 100:0}%, frames of {set.FrameSize} pixels");
+            set = Settings.Load(Path.Combine(Plugin.Folder, "Settings.txt")); if (Screen.height > 0) set.ScreenHeight = Screen.height; Plugin.Say($"Fidelity {set.Fidelity * 100:0}%, screen height {set.ScreenHeight}");
             overrides = Naming.ReadOverrides(Path.Combine(Plugin.Folder, "Sprite names.txt"));
             for (int j = 0; j <= 12; j++) { var (f, src) = Library.Resolve(Plugin.Folder, j); if (f != null && src == j) Plugin.Say($"Found {Path.GetFileName(f)} in {Naming.Folder(j)}"); }
         }
 
         public void Reload()
         {
-            Avatar.StopDrawing(); view.Undo();
+            Avatar.StopDrawing(); Library.Forget(); view.Undo();
             foreach (var a in actors.Values) if (a.Alive) Restore(a);
             actors.Clear(); ignored.Clear(); avatars.Clear(); warmed.Clear(); mine.Clear();
             foreach (var u in uploads) Free(u);
@@ -235,10 +298,10 @@ namespace VRoidFF
             u.Sprites.Clear(); u.Textures.Clear(); uploadedBytes -= u.Bytes; u.Bytes = 0;
         }
 
-        /// <summary>HD frames add up: beyond 600 MB, drop the ones that haven't been shown for a while.</summary>
+        /// <summary>HD frames add up: beyond 160 MB, drop the ones that haven't been shown for a while.</summary>
         void SaveMemory()
         {
-            if (uploadedBytes < 600L << 20) return;
+            if (uploadedBytes < 160L << 20) return;
             foreach (var u in uploads) if (u.Bytes > 0 && Time.unscaledTime - u.Used > 10) Free(u);
         }
 
@@ -306,11 +369,13 @@ namespace VRoidFF
 
         void Take(Actor a, Sprite s, SpriteInfo info)
         {
-            a.Original = s; a.OriginalPtr = s.Pointer; a.Info = info; a.Changed = true;
+            info.Key = s.name; a.Original = s; a.OriginalPtr = s.Pointer; a.Info = info; a.Changed = true;
             var b = s.bounds; Vector3 c = b.center, e = b.extents; float h = e.y * 2;
             // Measure with the tallest normal pose, so kneeling or lying sprites don't shrink the avatar.
             if (a.RefH <= 0 || (h > a.RefH * 1.01f && info.Act != Act.Attack)) { a.RefH = h; a.RefY = c.y - e.y; a.RefX = c.x; a.Aspect = h > 0 ? e.x / e.y : 1; }
-            if (warmed.Add((info.Job, info.Battle))) Load(info.Job);
+            if (!warmed.Add((info.Job, info.Battle))) return;
+            if (avatars.Count == 0) set.SpritePixels = (int)Math.Clamp(s.rect.height, 32, 64); // decides how large the avatars are drawn
+            Load(info.Job);
         }
 
         Task<Avatar> Load(int job)
@@ -335,7 +400,7 @@ namespace VRoidFF
 
         public void Advance(float dt)
         {
-            gone.Clear();
+            gone.Clear(); var held = actors.Count > 0 ? Controls.Held() : Dir.Unknown;
             foreach (var a in actors.Values)
             {
                 if (!a.Alive) { gone.Add(a.Ptr); continue; }
@@ -344,7 +409,8 @@ namespace VRoidFF
                 if (a.Info.Battle && !a.Info.ActKnown) AskAnimator(a);
                 var p = a.Tf.position; var sc = a.Tf.lossyScale; bool flip = (a.Sr != null && a.Sr.flipX) ^ (sc.x < 0);
                 bool battle = a.Info.Battle;
-                a.Pose.Update(a.Info, a.Changed, a.Img != null ? 0 : p.x, a.Img != null ? 0 : p.y, a.RefH * Math.Abs(sc.y), flip, dt, (x, d) => av.Get(x, battle, d).Length);
+                a.Pose.Update(a.Info, a.Changed, a.Img != null ? 0 : p.x, a.Img != null ? 0 : p.y, a.RefH * Math.Abs(sc.y), flip, dt, (x, d) => av.Get(x, battle, d).Length, a.Img != null ? Dir.Unknown : held);
+                var src = a.Pose.Facing.Source; if (src != "" && seen.Add("facing|" + src)) Plugin.Say("Facing on the map follows " + src);
                 a.Changed = false; Choose(a, av);
             }
             foreach (var p in gone) actors.Remove(p);

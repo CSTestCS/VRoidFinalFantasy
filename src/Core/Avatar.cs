@@ -15,8 +15,15 @@ namespace VRoidFF.Core
         public float Fidelity = 1;
         public float FramesPerSecond = 15, FieldSize = 1.0f, BattleSize = 1.0f, HeadSize = 1.0f, ActionLength = 0.9f;
 
-        public int FrameSize => PixelLook ? 64 : (int)MathF.Round((256 + 512 * Fidelity * Math.Clamp(Math.Max(FieldSize, BattleSize), 1, 2)) / 8) * 8;
-        public int TextureLimit => Fidelity > 0.4f && !PixelLook ? 1024 : 512;
+        /// <summary>Set by the plugin: the player's screen and the height of the game's character pictures.</summary>
+        public int ScreenHeight = 1080, SpritePixels = 32;
+        /// <summary>
+        /// Frame size at 100%: as many pixels as the avatar covers on this screen, plus a quarter to spare. More could never be seen.
+        /// The game shows about 180 to 216 of its own pixels from top to bottom.
+        /// </summary>
+        public int FullSize => (int)Math.Clamp(SpritePixels * Math.Max(FieldSize, BattleSize) * (ScreenHeight / 180f) * 1.25f / View.Fill, 320, 1280);
+        public int FrameSize => PixelLook ? 64 : (int)MathF.Round((256 + (FullSize - 256) * Fidelity) / 8) * 8;
+        public int TextureLimit => FrameSize > 512 ? 1024 : 512;
         public float OutlineWidth => 1 / (340 + 300 * (PixelLook ? 0 : Fidelity));
         public bool Hd => Fidelity > 0 && !PixelLook;
 
@@ -64,14 +71,15 @@ namespace VRoidFF.Core
             get { var r = new byte[W * H * 4]; using var z = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress); int o = 0, n; while (o < r.Length && (n = z.Read(r, o, r.Length - o)) > 0) o += n; return r; }
         }
         public int StoredBytes => packed.Length;
-        public static Frame Trim(byte[] d, int s)
+        /// <param name="d">Pixels of a w x h part of the full frame, whose corner is at (ox, oy).</param>
+        public static Frame Trim(byte[] d, int size, int ox, int oy, int w, int h)
         {
-            int x0 = s, y0 = s, x1 = -1, y1 = -1;
-            for (int y = 0; y < s; y++) for (int x = 0; x < s; x++) if (d[(y * s + x) * 4 + 3] != 0) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = y; }
-            if (x1 < 0) { x0 = y0 = x1 = y1 = 1; }
-            var f = new Frame { Size = s, X = x0 - 1, Y = y0 - 1, W = x1 - x0 + 3, H = y1 - y0 + 3 }; // keep a clear edge
+            int x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] != 0) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = y; }
+            if (x1 < 0) x0 = y0 = x1 = y1 = 0;
+            var f = new Frame { Size = size, X = ox + x0 - 1, Y = oy + y0 - 1, W = x1 - x0 + 3, H = y1 - y0 + 3 }; // keep a clear edge
             var px = new byte[f.W * f.H * 4];
-            for (int y = y0; y <= y1; y++) Buffer.BlockCopy(d, (y * s + x0) * 4, px, ((y - f.Y) * f.W + 1) * 4, (x1 - x0 + 1) * 4);
+            for (int y = y0; y <= y1; y++) Buffer.BlockCopy(d, (y * w + x0) * 4, px, ((y - y0 + 1) * f.W + 1) * 4, (x1 - x0 + 1) * 4);
             var ms = new MemoryStream(); using (var z = new DeflateStream(ms, CompressionLevel.Fastest, true)) z.Write(px, 0, px.Length); f.packed = ms.ToArray();
             return f;
         }
@@ -125,7 +133,7 @@ namespace VRoidFF.Core
                 Strip s; int k;
                 lock (queue)
                 {
-                    while (queue.Count == 0) Monitor.Wait(queue);
+                    while (queue.Count == 0) { Renderer.FreeScratch(); Monitor.Wait(queue); }
                     s = queue[0]; foreach (var q in queue) if (q.Urgency > s.Urgency) s = q;
                     k = s.Next++; if (s.Next >= s.Frames.Length) queue.Remove(s);
                 }
@@ -147,10 +155,21 @@ namespace VRoidFF.Core
     /// <summary>An avatar with its animations. Everything here is thread-safe and independent of the game.</summary>
     public sealed class Avatar
     {
-        public readonly VrmModel Model; public readonly string Path; readonly Settings set; readonly Dictionary<Act, IClip> clips;
+        public readonly string Path; readonly Settings set; readonly Dictionary<Act, IClip> clips;
         readonly Dictionary<(Act, bool, Dir), Strip> strips = new(); readonly Action<string> log;
 
-        public Avatar(string path, Dictionary<Act, IClip> clips, Settings s, Action<string> log) { Path = path; Model = VrmModel.Load(path, s.TextureLimit); this.clips = clips; set = s; this.log = log; }
+        public Avatar(string path, Dictionary<Act, IClip> clips, Settings s, Action<string> log) { Path = path; this.clips = clips; set = s; this.log = log; model = VrmModel.Load(path, s.TextureLimit); }
+
+        // The 3D model and its textures take tens of megabytes, but are only needed while frames are being drawn.
+        VrmModel model; int pending; readonly object modelLock = new();
+        public VrmModel Model { get { lock (modelLock) return model ??= VrmModel.Load(Path, set.TextureLimit); } }
+        public bool ModelInMemory { get { lock (modelLock) return model != null; } }
+        void Expect(int frames) { lock (modelLock) pending += frames; }
+        void FrameDone()
+        {
+            lock (modelLock) { if (--pending > 0) return; model = null; }
+            GC.Collect(2, GCCollectionMode.Forced, false); // hand the memory back now, without pausing the game
+        }
 
         public static bool Loops(Act a) => a is Act.Idle or Act.Walk or Act.Run or Act.BattleIdle or Act.Weak or Act.Victory;
 
@@ -179,11 +198,12 @@ namespace VRoidFF.Core
             int n = Math.Clamp((int)MathF.Round(play * set.FramesPerSecond), 2, loop ? Max : 60);
             var s = new Strip { Act = act, Battle = battle, Dir = dir, Loop = loop, PingPong = longLoop, Length = play }; s.Init(n);
             var v = MakeView(battle, dir); v.EyesClosed = act == Act.KO;
+            Expect(n);
             s.Paint = k =>
             {
-                try { s.Frames[k] = Frame.Trim(Renderer.Render(Model, clip, loop ? dur * k / n : dur * k / (n - 1), v), v.Size); }
-                catch (Exception e) { log?.Invoke("Could not draw a frame of " + act + ": " + e.Message); s.Frames[k] = Frame.Trim(new byte[v.Size * v.Size * 4], v.Size); }
-                s.Done();
+                try { s.Frames[k] = Renderer.Draw(Model, clip, loop ? dur * k / n : dur * k / (n - 1), v); }
+                catch (Exception e) { log?.Invoke("Could not draw a frame of " + act + ": " + e.Message); s.Frames[k] = Frame.Trim(new byte[4], v.Size, 1, 1, 1, 1); }
+                s.Done(); FrameDone();
             };
             return s;
         }
@@ -222,22 +242,28 @@ namespace VRoidFF.Core
             return (FindVrm(root, 0), 0);
         }
 
+        static readonly Dictionary<string, Lazy<Avatar>> shared = new();
+        public static void Forget() { lock (shared) shared.Clear(); }
+
+        /// <summary>Classes that use the same avatar file and animations share one avatar, instead of drawing it once each.</summary>
         public static Avatar Load(string root, int job, Settings s, Action<string> log)
         {
             var (vrm, src) = Resolve(root, job); if (vrm == null) return null;
-            var clips = new Dictionary<Act, IClip>();
-            ReadClips(Path.Combine(root, "Animations"), clips, log);
-            if (src != job) ReadClips(Path.Combine(root, Naming.Folder(src)), clips, log);
-            ReadClips(Path.Combine(root, Naming.Folder(job)), clips, log);
-            var a = new Avatar(vrm, clips, s, log);
-            log?.Invoke($"{Naming.Jobs[job - 1]}: using {Path.GetFileName(vrm)}, Mixamo animations: {(clips.Count == 0 ? "none, using the built-in ones" : string.Join(", ", clips.Keys))}");
-            return a;
+            var dirs = new[] { "Animations", Naming.Folder(src), Naming.Folder(job) }.Distinct().Select(d => Path.Combine(root, d)).Where(Directory.Exists).ToArray();
+            var key = vrm + "|" + string.Join("|", dirs.SelectMany(Directory.GetFiles).Where(IsFbx)); Lazy<Avatar> it;
+            lock (shared) if (!shared.TryGetValue(key, out it)) shared[key] = it = new Lazy<Avatar>(() =>
+            {
+                var clips = new Dictionary<Act, IClip>(); foreach (var d in dirs) ReadClips(d, clips, log); var a = new Avatar(vrm, clips, s, log);
+                log?.Invoke($"Loaded {Path.GetFileName(vrm)}, frames of {s.FrameSize} pixels, Mixamo animations: {(clips.Count == 0 ? "none, using the built-in ones" : string.Join(", ", clips.Keys))}"); return a;
+            });
+            var av = it.Value; log?.Invoke($"{Naming.Jobs[job - 1]}: using {Path.GetFileName(vrm)}"); return av;
         }
+        static bool IsFbx(string f) => f.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase);
 
         static void ReadClips(string dir, Dictionary<Act, IClip> into, Action<string> log)
         {
             if (!Directory.Exists(dir)) return; var here = new Dictionary<Act, (IClip clip, bool exact)>();
-            foreach (var f in Directory.GetFiles(dir).Where(x => x.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            foreach (var f in Directory.GetFiles(dir).Where(IsFbx).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
                 var n = Path.GetFileNameWithoutExtension(f);
                 if (!Naming.FindAct(n, out var act)) { log?.Invoke($"Skipped '{n}.fbx': rename it to the action it is for, such as Walk.fbx or Attack.fbx."); continue; }

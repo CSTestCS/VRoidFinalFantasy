@@ -65,6 +65,21 @@ static class Program
         Go(0, 0.05f, 5); Check(t.Dir == Dir.Up, "walks up"); Go(0, 0, 30); Check(t.Act == Act.Idle && t.Dir == Dir.Up, "stops, still facing up");
         Go(0.05f, 0, 5, true); Check(t.Dir == Dir.Left, "mirrored sprites get the mirrored side");
         x += 50; Go(0, 0, 1); Go(0, 0, 30); Check(t.Act == Act.Idle, "a teleport is not a step");
+        // The camera follows the player and the position never changes: names always say 'front', only pictures and keys do.
+        foreach (var fixedName in new[] { "front_", "" })
+        {
+            var c = new PoseTracker(); int tick = 0;
+            void P(string pic, Dir held, int n)
+            { for (int i = 0; i < n; i++, tick++) { Naming.Parse("mo_ff1_p001_c00_" + fixedName + pic + (tick / 8 % 2), out var q); q.Key = pic + (tick / 8 % 2); c.Update(q, tick % 8 == 0, 0, 0, 1, false, dt, L, held); } }
+            P("7", Dir.Unknown, 20); Check(c.Dir == Dir.Down, "faces the viewer at first");
+            P("4", Dir.Left, 40); Check(c.Act == Act.Walk && c.Dir == Dir.Left, "scrolling map: turns left"); P("5", Dir.Up, 40); Check(c.Dir == Dir.Up, "scrolling map: turns up");
+            P("4", Dir.Unknown, 20); Check(c.Dir == Dir.Left && c.Facing.Source == "learned pictures", "cutscene: uses what it learned");
+P("9", Dir.Unknown, 20); Check(c.Dir == Dir.Left, "unknown picture: keeps facing the same way");
+        }
+        var mn = new PoseTracker(); for (int i = 0; i < 60; i++) mn.Update(m, false, 0, 0, 1, false, dt, L, Dir.Up); Check(mn.Dir == Dir.Down && mn.Act == Act.Idle, "menu cursor doesn't turn anyone");
+        var nm = new PoseTracker(); foreach (var pic in new[] { "down", "l", "up" }) { Naming.Parse("mo_ff1_p001_c00_walk_" + pic + "_1", out var q); nm.Update(q, true, 0, 0, 1, false, dt, L); } Check(nm.Dir == Dir.Up, "real direction names work");
+        var ln = new PoseTracker(); for (int i = 0; i < 200; i++) { var d = i / 50 % 2 == 0 ? Dir.Left : Dir.Right; Naming.Parse("mo_ff1_p001_c00_" + (d == Dir.Left ? "r" : "l") + i / 8 % 2, out var q); ln.Update(q, i % 8 == 0, 0, 0, 1, false, dt, L, d); }
+        Check(ln.Dir == Dir.Right, "names that contradict the controls are overruled");
         var b = new PoseTracker(); SpriteInfo I(Act a) => new() { Job = 1, Battle = true, Act = a, ActKnown = true };
         void B(Act a, int n) { for (int i = 0; i < n; i++) b.Update(I(a), i == 0, 0, 0, 1, false, dt, L); }
         B(Act.BattleIdle, 10); Check(b.Act == Act.BattleIdle && b.Dir == Dir.Left, "battle idle faces the enemy");
@@ -75,9 +90,9 @@ static class Program
         Check(o.Count == 2 && o[0].info.Job == 4 && o[0].info.Battle && o[0].info.Act == Act.Attack && o[1].info.Job == 2 && !o[1].info.Battle && o[1].info.Dir == Dir.Left, "sprite name overrides");
         f = Path.GetTempFileName(); File.WriteAllText(f, "Outline = No\nFidelity = 25%\nMap size = 1,5\n"); var st = Settings.Load(f);
         Check(!st.Outline && st.Fidelity == 0.25f && st.FieldSize == 1.5f, "settings"); Settings.SaveFidelity(f, 0); st = Settings.Load(f); File.Delete(f);
-        Check(st.Fidelity == 0 && !st.Hd && st.FrameSize == 256 && !st.Outline && st.TextureLimit == 512, "0% is the original behaviour, other settings kept"); Check(new Settings().FrameSize == 768, "100% frame size");
+        Check(st.Fidelity == 0 && !st.Hd && st.FrameSize == 256 && !st.Outline && st.TextureLimit == 512, "0% is the original behaviour, other settings kept"); Check(new Settings().FrameSize == 400 && new Settings { ScreenHeight = 2160 }.FrameSize == 800, "100% frame size follows the screen");
         var mp = Frame.WithMips(new byte[5 * 3 * 4], 5, 3); Check(mp.Length == (15 + 2 + 1) * 4, "mip chain length");
-        var px = new byte[8 * 8 * 4]; px[(3 * 8 + 4) * 4 + 3] = 9; var fr = Frame.Trim(px, 8); Check(fr.X == 3 && fr.Y == 2 && fr.W == 3 && fr.H == 3 && fr.Cut(0, 0, 8, 8).SequenceEqual(px), "trim and cut");
+        var px = new byte[8 * 8 * 4]; px[(3 * 8 + 4) * 4 + 3] = 9; var fr = Frame.Trim(px, 8, 0, 0, 8, 8); Check(fr.X == 3 && fr.Y == 2 && fr.W == 3 && fr.H == 3 && fr.Cut(0, 0, 8, 8).SequenceEqual(px), "trim and cut");
     }
 
     static void Sheet(string path, List<byte[]> cells, int cols, int S)

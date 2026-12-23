@@ -8,7 +8,7 @@ namespace VRoidFF.Core
 {
     public enum Dir { Unknown, Down, Up, Left, Right }
 
-    public struct SpriteInfo { public int Job; public bool Battle, ActKnown; public Act Act; public Dir Dir; }
+    public struct SpriteInfo { public int Job; public bool Battle, ActKnown; public Act Act; public Dir Dir; /* fixed by the player */ public bool Forced; public string Key; }
 
     /// <summary>Understands sprite names and animation file names.</summary>
     public static class Naming
@@ -98,7 +98,7 @@ namespace VRoidFF.Core
             foreach (var raw in File.ReadAllLines(path))
             {
                 var line = raw.Split('#')[0]; int eq = line.IndexOf('='); if (eq < 1) continue;
-                var parts = line.Substring(eq + 1).Split(',').Select(x => x.Trim()).ToArray(); var i = new SpriteInfo { Battle = true };
+                var parts = line.Substring(eq + 1).Split(',').Select(x => x.Trim()).ToArray(); var i = new SpriteInfo { Battle = true, Forced = true };
                 foreach (var p in parts)
                 {
                     int j = Array.FindIndex(Jobs, x => x.Equals(p, StringComparison.OrdinalIgnoreCase));
