@@ -14,6 +14,4 @@ i=0; for c in "Everyone Else" Warrior Thief Monk "Red Mage" "White Mage" "Black 
 mkdir -p "$out/VRoidAvatars/Animations"; cp "$sample" "$out/VRoidAvatars/00 Everyone Else/Sample Avatar.vrm"
 find "$out/VRoidAvatars" "$p" -name '*.txt' -exec sed -i 's/\r*$/\r/' {} +
 rm -f dist/*.zip; (cd "$out" && zip -qr9 ../../dist/VRoidFinalFantasy.zip .)
-# Small download for people who already have the mod: keeps their avatars and settings.
-(cd "$out" && zip -qr9 ../../dist/VRoidFinalFantasy-Update.zip BepInEx/plugins "VRoidAvatars/READ ME FIRST.txt")
 ls -la dist
