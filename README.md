@@ -4,7 +4,7 @@ Play the Steam version of **FINAL FANTASY** (the Pixel Remaster of the first gam
 
 ![The sample avatar drawn by the mod: standing, walking, battle stance, attacking, victory and KO](docs/preview.png)
 
-**[Download the mod](dist/VRoidFinalFantasy.zip)** - already have it? Use the [small update](dist/VRoidFinalFantasy-Update.zip), which keeps your avatars and settings.
+**[Download the mod](dist/VRoidFinalFantasy.zip)**
 
 1. In Steam, right-click FINAL FANTASY > Manage > Browse local files.
 2. Drag everything inside the zip into that folder, next to `FINAL FANTASY.exe`.
